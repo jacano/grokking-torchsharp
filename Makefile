@@ -20,7 +20,7 @@ ARGS   ?=
 help:
 	@echo make build      compile in Release
 	@echo make validate   build and check the formatting
-	@echo make run        the full run: 20,000 steps, about a minute and a half
+	@echo make run        the full run: 12,000 steps, about 15 seconds
 	@echo make control    the run without weight decay: the rule never arrives
 	@echo make save       train and keep the model in model.pt
 	@echo make infer      ask the saved model, PAIR=12+35 by default
@@ -48,7 +48,8 @@ run: build
 # The same run with the decay set to zero. It memorizes the train set and never
 # learns the rule. It writes over the artifacts of `make run`, so the recipe puts
 # the committed ones back when it finishes: the log is the result, and the table of
-# the two runs is in the README.
+# the two runs is in the README. Commit the run before you try this, or the copy it
+# puts back is the previous one.
 control: build
 	$(DOTNET) run -c Release --no-build -- --wd 0 $(ARGS)
 	git checkout -- runs figures data

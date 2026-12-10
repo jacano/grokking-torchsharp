@@ -18,6 +18,7 @@ internal sealed class Series
     public required string Color;
     public required List<(double X, double Y)> Points;
     public int Axis; // 0 = left, 1 = right
+    public double Width = 2.6;
 }
 
 internal sealed class RightAxis
@@ -34,6 +35,12 @@ public static class Plot
     private const string AxisColor = "#94a3b8";
     private const string TextColor = "#64748b";
     private const string GridColor = "#e2e8f0";
+
+    /// <summary>The steps an axis may be divided in, so that every tick is a round number.</summary>
+    private static readonly double[] Steps =
+        [0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000, 25000, 50000];
+
+    private static double StepFor(double range, int wanted) => Steps.FirstOrDefault(s => range / s <= wanted, Steps[^1]);
 
     public static List<Row> ReadCsv(string path)
     {
@@ -62,80 +69,78 @@ public static class Plot
     private static string F(double value, int decimals) =>
         value.ToString("F" + decimals, CultureInfo.InvariantCulture);
 
-    public static void WriteFigures(string csvPath, string directory) => WriteFigures(csvPath, directory, false);
-
-    /// <summary>
-    /// The three charts of the article. The Spanish version writes the same charts with
-    /// an "-es" suffix, because the article that uses them is in Spanish and a figure
-    /// with English labels inside it reads as a mistake.
-    /// </summary>
-    public static void WriteFigures(string csvPath, string directory, bool spanish)
+    public static void WriteFigures(string csvPath, string directory)
     {
         List<Row> rows = ReadCsv(csvPath);
         if (rows.Count == 0) return;
         Directory.CreateDirectory(directory);
         double last = rows[^1].Step;
-        string suffix = spanish ? "-es" : "";
-        string xLabel = spanish ? "paso de entrenamiento" : "training step";
+        const string xLabel = "training step";
 
         // 1. The cliff: accuracy on the training sums and on the unseen sums.
         string accuracy = Chart(
-            spanish ? "Acierto en sumas de entrenamiento y en sumas no vistas" : "Accuracy on training and unseen sums",
+            "Accuracy on training and unseen sums",
             xLabel,
-            spanish ? "acierto exacto" : "exact-match accuracy",
+            "exact-match accuracy",
             last, -0.02, 1.05,
             [0.0, 0.25, 0.5, 0.75, 1.0],
             v => F(v * 100.0, 0) + "%",
             [
-                new Series { Label = spanish ? "entrenamiento" : "training sums", Color = "#2563eb", Points = rows.Select(r => (r.Step, r.TrainAcc)).ToList() },
-                new Series { Label = spanish ? "no vistas" : "unseen sums", Color = "#dc2626", Points = rows.Select(r => (r.Step, r.TestAcc)).ToList() },
+                new Series { Label = "training sums", Color = "#2563eb", Points = rows.Select(r => (r.Step, r.TrainAcc)).ToList() },
+                new Series { Label = "unseen sums", Color = "#dc2626", Width = 3.4, Points = rows.Select(r => (r.Step, r.TestAcc)).ToList() },
             ],
             null,
             rows.FirstOrDefault(r => r.TestAcc >= 0.5)?.Step ?? last * 0.15,
-            spanish ? "memorizando" : "memorization");
-        File.WriteAllText(Path.Combine(directory, $"grokking-cliff{suffix}.svg"), accuracy);
+            "memorization");
+        File.WriteAllText(Path.Combine(directory, "grokking-cliff.svg"), accuracy);
 
         // 2. What is happening underneath: the loss on the answer, log scale.
+        //    The unseen loss climbs above the training loss and stays there for
+        //    thousands of steps, so the top of the axis follows the data.
         static double Log10(double v) => Math.Log10(Math.Max(v, 1e-4));
+        double worst = rows.Max(r => Math.Max(r.TrainLoss, r.TestLoss));
+        double ceiling = new[] { 10.0, 20.0, 30.0, 50.0, 100.0, 300.0 }.FirstOrDefault(c => c >= worst, 300.0);
         string loss = Chart(
-            spanish ? "La pérdida de entrenamiento baja antes; la de las sumas no vistas espera a la regla" : "The training loss falls first; the unseen loss waits for the rule",
+            "The training loss falls first; the unseen loss waits for the rule",
             xLabel,
-            spanish ? "pérdida en la respuesta (escala logarítmica)" : "cross-entropy loss on the answer (log scale)",
-            last, Log10(0.01), Log10(10.0),
+            "cross-entropy loss on the answer (log scale)",
+            last, Log10(0.01), Log10(ceiling),
             [Log10(0.01), Log10(0.1), Log10(1.0), Log10(10.0)],
             v => { double value = Math.Pow(10.0, v); return value >= 1.0 ? F(value, 0) : F(value, 2); },
             [
-                new Series { Label = spanish ? "entrenamiento" : "training", Color = "#2563eb", Points = rows.Select(r => (r.Step, Log10(r.TrainLoss))).ToList() },
-                new Series { Label = spanish ? "no vistas" : "unseen", Color = "#dc2626", Points = rows.Select(r => (r.Step, Log10(r.TestLoss))).ToList() },
+                new Series { Label = "training", Color = "#2563eb", Points = rows.Select(r => (r.Step, Log10(r.TrainLoss))).ToList() },
+                new Series { Label = "unseen", Color = "#dc2626", Points = rows.Select(r => (r.Step, Log10(r.TestLoss))).ToList() },
             ],
             null,
             null);
-        File.WriteAllText(Path.Combine(directory, $"grokking-loss{suffix}.svg"), loss);
+        File.WriteAllText(Path.Combine(directory, "grokking-loss.svg"), loss);
 
         // 3. The pressure: the size of the numbers and the unseen accuracy,
         //    each on its own axis.
-        double maxSize = rows.Max(r => r.ParamSize) * 1.15;
+        double peak = rows.Max(r => r.ParamSize) * 1.05;
+        double sizeStep = StepFor(peak, 4);
+        double maxSize = Math.Ceiling(peak / sizeStep) * sizeStep;
         string size = Chart(
-            spanish ? "El decaimiento encoge los números cuando aparece la regla" : "Weight decay shrinks the numbers as the rule appears",
+            "Weight decay shrinks the numbers as the rule appears",
             xLabel,
-            spanish ? "tamaño de los números" : "size of the numbers",
+            "size of the numbers",
             last, 0.0, maxSize,
-            [0.0, maxSize * 0.25, maxSize * 0.5, maxSize * 0.75, maxSize],
+            [.. Enumerable.Range(0, 5).Select(i => i * maxSize / 4.0)],
             v => F(v, 1),
             [
-                new Series { Label = spanish ? "tamaño" : "size of the numbers", Color = "#2563eb", Points = rows.Select(r => (r.Step, r.ParamSize)).ToList() },
-                new Series { Label = spanish ? "acierto" : "unseen accuracy", Color = "#dc2626", Points = rows.Select(r => (r.Step, r.TestAcc)).ToList(), Axis = 1 },
+                new Series { Label = "size of the numbers", Color = "#2563eb", Points = rows.Select(r => (r.Step, r.ParamSize)).ToList() },
+                new Series { Label = "unseen accuracy", Color = "#dc2626", Points = rows.Select(r => (r.Step, r.TestAcc)).ToList(), Axis = 1 },
             ],
             new RightAxis
             {
-                Label = spanish ? "acierto en sumas no vistas" : "accuracy on unseen sums",
+                Label = "accuracy on unseen sums",
                 Min = 0.0,
                 Max = 1.0,
                 Ticks = [0.0, 0.25, 0.5, 0.75, 1.0],
                 Color = "#dc2626",
             },
             null);
-        File.WriteAllText(Path.Combine(directory, $"grokking-norm{suffix}.svg"), size);
+        File.WriteAllText(Path.Combine(directory, "grokking-norm.svg"), size);
     }
 
     /// <summary>
@@ -201,8 +206,8 @@ public static class Plot
         svg.Append($"<text x=\"{F(marginLeft + plotWidth / 2.0, 1)}\" y=\"{F(height - 12.0, 1)}\" font-size=\"13\" fill=\"{TextColor}\" text-anchor=\"middle\">the answer the model is considering</text>\n");
 
         double legendY = marginTop + 14.0;
-        svg.Append($"<rect x=\"{F(marginLeft + plotWidth - 150.0, 1)}\" y=\"{F(legendY - 9.0, 1)}\" width=\"12\" height=\"12\" fill=\"#2563eb\"/>\n");
-        svg.Append($"<text x=\"{F(marginLeft + plotWidth - 132.0, 1)}\" y=\"{F(legendY, 1)}\" font-size=\"13\" fill=\"{TextColor}\">the right answer, {answer}</text>\n");
+        svg.Append($"<rect x=\"{F(marginLeft + 12.0, 1)}\" y=\"{F(legendY - 9.0, 1)}\" width=\"12\" height=\"12\" fill=\"#2563eb\"/>\n");
+        svg.Append($"<text x=\"{F(marginLeft + 30.0, 1)}\" y=\"{F(legendY, 1)}\" font-size=\"13\" fill=\"{TextColor}\">the right answer, {answer}</text>\n");
 
         svg.Append("</svg>\n");
         File.WriteAllText(outPath, svg.ToString());
@@ -227,6 +232,7 @@ public static class Plot
         const double marginLeft = 78.0, marginTop = 46.0, marginBottom = 52.0;
         double plotWidth = width - marginLeft - marginRight;
         double plotHeight = height - marginTop - marginBottom;
+        double xStep = StepFor(xMax, 6);
 
         double Sx(double x) => marginLeft + plotWidth * Math.Clamp(x / xMax, 0.0, 1.0);
         double Sy(double y) => marginTop + plotHeight * (1.0 - Math.Clamp((y - yMin) / (yMax - yMin), 0.0, 1.0));
@@ -255,9 +261,8 @@ public static class Plot
             svg.Append($"<line x1=\"{F(marginLeft, 1)}\" y1=\"{F(y, 1)}\" x2=\"{F(marginLeft + plotWidth, 1)}\" y2=\"{F(y, 1)}\" stroke=\"{GridColor}\" stroke-width=\"1\"/>\n");
             svg.Append($"<text x=\"{F(marginLeft - 10.0, 1)}\" y=\"{F(y + 4.5, 1)}\" font-size=\"13\" fill=\"{TextColor}\" text-anchor=\"end\">{yFormat(tick)}</text>\n");
         }
-        for (int k = 0; k <= 5; k++)
+        for (double value = 0.0; value <= xMax + 1e-9; value += xStep)
         {
-            double value = xMax * k / 5.0;
             double x = Sx(value);
             svg.Append($"<line x1=\"{F(x, 1)}\" y1=\"{F(marginTop, 1)}\" x2=\"{F(x, 1)}\" y2=\"{F(marginTop + plotHeight, 1)}\" stroke=\"{GridColor}\" stroke-width=\"1\"/>\n");
             svg.Append($"<text x=\"{F(x, 1)}\" y=\"{F(marginTop + plotHeight + 20.0, 1)}\" font-size=\"13\" fill=\"{TextColor}\" text-anchor=\"middle\">{F(value, 0)}</text>\n");
@@ -289,10 +294,10 @@ public static class Plot
                 double y = right is not null && s.Axis == 1 ? SyRight(p.Y, right) : Sy(p.Y);
                 return $"{F(Sx(p.X), 1)},{F(y, 1)}";
             });
-            svg.Append($"<polyline fill=\"none\" stroke=\"{s.Color}\" stroke-width=\"2.6\" stroke-linejoin=\"round\" points=\"{string.Join(' ', points)}\"/>\n");
+            svg.Append($"<polyline fill=\"none\" stroke=\"{s.Color}\" stroke-width=\"{F(s.Width, 1)}\" stroke-linejoin=\"round\" points=\"{string.Join(' ', points)}\"/>\n");
             double ly = marginTop + 14.0 + i * 20.0;
             double lx = marginLeft + plotWidth + (right is null ? 16.0 : 70.0);
-            svg.Append($"<line x1=\"{F(lx, 1)}\" y1=\"{F(ly, 1)}\" x2=\"{F(lx + 24.0, 1)}\" y2=\"{F(ly, 1)}\" stroke=\"{s.Color}\" stroke-width=\"2.6\"/>\n");
+            svg.Append($"<line x1=\"{F(lx, 1)}\" y1=\"{F(ly, 1)}\" x2=\"{F(lx + 24.0, 1)}\" y2=\"{F(ly, 1)}\" stroke=\"{s.Color}\" stroke-width=\"{F(s.Width, 1)}\"/>\n");
             svg.Append($"<text x=\"{F(lx + 30.0, 1)}\" y=\"{F(ly + 4.5, 1)}\" font-size=\"13\" fill=\"{TextColor}\">{s.Label}</text>\n");
         }
 
