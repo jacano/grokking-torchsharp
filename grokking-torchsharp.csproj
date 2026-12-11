@@ -8,7 +8,6 @@
     <AssemblyName>grokking-torchsharp</AssemblyName>
     <RootNamespace>Grokking</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <TieredPGO>true</TieredPGO>
   </PropertyGroup>
 
   <ItemGroup>

@@ -119,7 +119,6 @@ Set the decay to zero and the run never gets there. The same program, with `--wd
 | --- | ---: | ---: |
 | with decay | **100%** | 11.3 |
 | no decay | 20.2% | 37.0 |
-| AdamW with decay 0.005 | 20.5% | 31.9 |
 
 Without the decay the model memorizes every training sum by step 1,000 and answers
 20.2% of the unseen sums for the next 11,000 steps. The size of the parameters climbs
@@ -127,7 +126,6 @@ to 37 because nothing in the run charges for it, and the unseen loss reaches 44.
 
 ```bash
 dotnet run -c Release -- --wd 0
-dotnet run -c Release -- --adamw
 ```
 
 ## Reproduce it
@@ -229,8 +227,7 @@ get right:
   needs. With `AdamW` and `wd = 0.005` this run never jumps: it ends at 20.5% of the
   unseen sums with the parameter norm at 32, because the decay stays outside the gradient.
   With `Adam` and the decay inside the gradient, **`wd = 0.005` works**, and the
-  norm settles at 11.3. Two names for the same word, two different runs. `--adamw`
-  runs the first one.
+  norm settles at 11.3. Two names for the same word, two different runs.
 - **The schedule.** The run reaches 100% and then oscillates around it: there is a
   dip at step 9,000. The last 2,000 steps take the learning rate to zero, so it ends
   on the solution instead of on a dip.
