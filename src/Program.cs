@@ -3,7 +3,7 @@
 //   dotnet run -c Release                       # train, log the CSV, write the figures
 //   dotnet run -c Release -- --save             # the same, and keep the model
 //   dotnet run -c Release -- --infer 12+35      # ask the saved model
-//   dotnet run -c Release -- --explain 12+35    # draw the 53 answers it considered
+//   dotnet run -c Release -- --explain 12+35    # draw every answer it considered
 //
 // The task is addition modulo 53, the model is one transformer block of 7,672
 // parameters, and the whole experiment is this file. TorchSharp carries the
@@ -37,14 +37,14 @@ internal static class Program
     private const int Steps = 12000;      // training steps
     private const int Anneal = 2000;      // the last N steps take the learning rate to zero
     private const int EvalEvery = 250;    // one logged row every N steps
-    private const int EvalTrain = 512;    // training pairs used for the logged train loss
+    private const int EvalTrain = 512;    // training pairs in the logged train figure
     private const int Seed = 42;
 
     private const string CsvPath = "runs/grokking.csv";
     private const string FigDir = "figures";
     private const string DataDir = "data";
     private const string SavePath = "model.pt"; // written by --save, not part of the repo
-    private const string ProbabilityCsv = "runs/probabilities.csv"; // the 53 answers for one sum
+    private const string ProbabilityCsv = "runs/probabilities.csv"; // one chance per answer
 
     private static void Main(string[] args)
     {
@@ -56,9 +56,9 @@ internal static class Program
         int seed = (int)Number(args, "seed", Seed);
         int evalEvery = (int)Number(args, "eval-every", EvalEvery);
         int anneal = (int)Number(args, "anneal", Anneal);
-        string infer = Value(args, "infer", "");
-        string explain = Value(args, "explain", "");
-        string note = Value(args, "note", "");
+        string infer = Arg(args, "infer");
+        string explain = Arg(args, "explain");
+        string note = Arg(args, "note");
         bool save = Has(args, "save");
         bool adamw = Has(args, "adamw");
 
@@ -76,7 +76,7 @@ internal static class Program
             $"task: modular addition mod {p} | {p * p} pairs | train {trainPairs.Count} | test {testPairs.Count} | raw copies in {DataDir}/");
 
         // ---- the model ---------------------------------------------------
-        var model = new Transformer(P, NEmbd);
+        var model = new Transformer((int)p, NEmbd);
         // The framework brings its own default initialisation: N(0,1) for an
         // embedding, a uniform range for a linear layer. The article uses one
         // narrow normal for every table, so the run starts from a small model.
@@ -86,8 +86,8 @@ internal static class Program
         long nParams = model.parameters().Sum(parameter => parameter.numel());
         Console.WriteLine($"model: {nParams} params | embd {NEmbd} | one block | one head");
 
-        // ---- inference only ----------------------------------------------
-        if (infer.Length > 0)
+        // ---- inference or one sum, from the saved weights -----------------
+        if (infer.Length > 0 || explain.Length > 0)
         {
             if (!File.Exists(SavePath))
             {
@@ -95,20 +95,8 @@ internal static class Program
                 return;
             }
             model.load(SavePath); // one line, and the trained weights are back
-            Ask(model, infer, p);
-            return;
-        }
-
-        // ---- one sum, explained -------------------------------------------
-        if (explain.Length > 0)
-        {
-            if (!File.Exists(SavePath))
-            {
-                Console.WriteLine($"no {SavePath} yet: train with --save first");
-                return;
-            }
-            model.load(SavePath);
-            Explain(model, explain, p, note);
+            if (infer.Length > 0) Ask(model, infer, p);
+            else Explain(model, explain, p, note);
             return;
         }
 
@@ -122,53 +110,60 @@ internal static class Program
             ? optim.AdamW(model.parameters(), lr: lr, beta1: 0.85, beta2: 0.99, weight_decay: wd)
             : optim.Adam(model.parameters(), lr: lr, beta1: 0.85, beta2: 0.99, weight_decay: wd);
         Directory.CreateDirectory(Path.GetDirectoryName(CsvPath) ?? ".");
-        using var csv = new StreamWriter(CsvPath);
-        csv.NewLine = "\n"; // LF everywhere, so a run never shows the CSV as modified
-        csv.WriteLine("step,train_loss,train_acc,test_loss,test_acc,param_norm");
-        csv.Flush();
+        // The logged train figure always measures the same pairs, so the curve does
+        // not jump with the batch. With a small modulus it is the whole train set.
+        int evalCount = Math.Min(EvalTrain, trainPairs.Count);
+        Tensor evalX = trainX.narrow(0, 0, evalCount);
+        Tensor evalY = trainY.narrow(0, 0, evalCount);
 
-        (double Loss, double Acc) Check(Tensor x, Tensor y, int limit)
+        (double Loss, double Acc) Check(Tensor x, Tensor y)
         {
             using var scope = torch.NewDisposeScope();
-            int count = Math.Min(limit, (int)x.shape[0]);
-            Tensor logits = model.forward(x.narrow(0, 0, count));
-            Tensor targets = y.narrow(0, 0, count);
-            double loss = lossFn.forward(logits, targets).item<float>();
-            double acc = logits.argmax(-1).eq(targets).sum().item<long>() / (double)count;
+            Tensor logits = model.forward(x);
+            double loss = lossFn.forward(logits, y).item<float>();
+            double acc = logits.argmax(-1).eq(y).sum().item<long>() / (double)x.shape[0];
             return (loss, acc);
         }
 
-        void LogRow(int step)
+        // The writer closes before the figures read the file back.
+        using (var csv = new StreamWriter(CsvPath))
         {
-            (double trainLoss, double trainAcc) = Check(trainX, trainY, EvalTrain);
-            (double testLoss, double testAcc) = Check(testX, testY, testPairs.Count);
-            double size = ParamSize(model);
-            csv.WriteLine($"{step},{trainLoss:F6},{trainAcc:F6},{testLoss:F6},{testAcc:F6},{size:F4}");
+            csv.NewLine = "\n"; // LF everywhere, so a run never shows the CSV as modified
+            csv.WriteLine("step,train_loss,train_acc,test_loss,test_acc,param_norm");
             csv.Flush();
-            Console.WriteLine(
-                $"step {step,6} | train loss {trainLoss:F4} acc {trainAcc * 100,5:F1}% | test loss {testLoss:F4} acc {testAcc * 100,5:F1}% | size {size:F3} | {(DateTime.UtcNow - started).TotalSeconds,5:F0}s");
-        }
 
-        LogRow(0);
+            void LogRow(int step)
+            {
+                (double trainLoss, double trainAcc) = Check(evalX, evalY);
+                (double testLoss, double testAcc) = Check(testX, testY);
+                double size = ParamSize(model);
+                csv.WriteLine($"{step},{trainLoss:F6},{trainAcc:F6},{testLoss:F6},{testAcc:F6},{size:F4}");
+                csv.Flush();
+                Console.WriteLine(
+                    $"step {step,6} | train loss {trainLoss:F4} acc {trainAcc * 100,5:F1}% | test loss {testLoss:F4} acc {testAcc * 100,5:F1}% | size {size:F3} | {(DateTime.UtcNow - started).TotalSeconds,5:F0}s");
+            }
 
-        for (int step = 0; step < steps; step++)
-        {
-            // The last steps take the learning rate to zero, so the run settles on
-            // the solution it found instead of ending on a bad oscillation.
-            if (anneal > 0 && step >= steps - anneal)
-                foreach (var group in optimiser.ParamGroups)
-                    group.LearningRate = lr * (steps - step) / (double)anneal;
+            LogRow(0);
 
-            using var scope = torch.NewDisposeScope();
-            Tensor index = torch.randint(0, trainPairs.Count, new long[] { batch });
-            Tensor logits = model.forward(trainX.index_select(0, index));
-            Tensor loss = lossFn.forward(logits, trainY.index_select(0, index));
+            for (int step = 0; step < steps; step++)
+            {
+                // The last steps take the learning rate to zero, so the run settles on
+                // the solution it found instead of ending on a bad oscillation.
+                if (anneal > 0 && step >= steps - anneal)
+                    foreach (var group in optimiser.ParamGroups)
+                        group.LearningRate = lr * (steps - step) / (double)anneal;
 
-            optimiser.zero_grad();
-            loss.backward();          // the whole backward pass: one line
-            optimiser.step();         // Adam and the decay, one line
+                using var scope = torch.NewDisposeScope();
+                Tensor index = torch.randint(0, trainPairs.Count, new long[] { batch });
+                Tensor logits = model.forward(trainX.index_select(0, index));
+                Tensor loss = lossFn.forward(logits, trainY.index_select(0, index));
 
-            if ((step + 1) % evalEvery == 0 || step == steps - 1) LogRow(step + 1);
+                optimiser.zero_grad();
+                loss.backward();          // the whole backward pass: one line
+                optimiser.step();         // Adam and the decay, one line
+
+                if ((step + 1) % evalEvery == 0 || step == steps - 1) LogRow(step + 1);
+            }
         }
 
         if (save)
@@ -177,7 +172,6 @@ internal static class Program
             Console.WriteLine($"saved the model to {SavePath}");
         }
 
-        csv.Dispose();
         Plot.WriteFigures(CsvPath, FigDir);
         Console.WriteLine($"wrote the figures to {FigDir}/");
 
@@ -248,7 +242,7 @@ internal static class Program
     }
 
     /// <summary>
-    /// Write every one of the 53 answers the model is considering, and draw them.
+    /// Write every answer the model is considering, and draw them.
     ///
     /// A model does not answer, it spreads a probability over the options. The
     /// figure is that spread, and the number in the article is the height of the
@@ -313,9 +307,6 @@ internal static class Program
         return "";
     }
 
-    private static string Value(string[] args, string name, string fallback) =>
-        Arg(args, name) is { Length: > 0 } found ? found : fallback;
-
     private static double Number(string[] args, string name, double fallback) =>
         Arg(args, name) is { Length: > 0 } text ? double.Parse(text, System.Globalization.CultureInfo.InvariantCulture) : fallback;
 
@@ -352,7 +343,7 @@ internal sealed class Transformer : torch.nn.Module<Tensor, Tensor>
         _wo = torch.nn.Linear(embd, embd, hasBias: false);
         _fc1 = torch.nn.Linear(embd, embd, hasBias: false);
         _fc2 = torch.nn.Linear(embd, embd, hasBias: false);
-        _readout = torch.nn.Linear(embd, 53, hasBias: false);
+        _readout = torch.nn.Linear(embd, vocab, hasBias: false);
         RegisterComponents();
     }
 
@@ -370,7 +361,7 @@ internal sealed class Transformer : torch.nn.Module<Tensor, Tensor>
         x = x + _fc2.forward(relu(_fc1.forward(RmsNorm(x))));
 
         // --- readout: the two positions vote, because the answer is symmetric ---
-        return _readout.forward(x.sum(new long[] { 1 })); // [B, 53]
+        return _readout.forward(x.sum(new long[] { 1 })); // [B, answers]
     }
 
     /// <summary>Keep every vector in a stable range. No parameters.</summary>
