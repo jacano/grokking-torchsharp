@@ -119,18 +119,18 @@ public static class Plot
             null);
         File.WriteAllText(Path.Combine(directory, "grokking-loss.svg"), loss);
 
-        // 3. The pressure: the size of the numbers and the unseen accuracy,
+        // 3. The pressure: the size of the weights and the unseen accuracy,
         //    each on its own axis.
         double maxSize = Math.Ceiling(rows.Max(r => r.ParamSize) * 1.05 / 5.0) * 5.0;
         string size = Chart(
-            "Weight decay shrinks the numbers as the rule appears",
+            "Weight decay shrinks the weights as the rule appears",
             xLabel,
-            "size of the numbers",
+            "size of the weights",
             last, 0.0, maxSize,
             [0.0, maxSize / 4.0, maxSize / 2.0, maxSize * 3.0 / 4.0, maxSize],
             v => F(v, 1),
             [
-                new Series { Label = "size of the numbers", Color = "#2563eb", Points = rows.Select(r => (r.Step, r.ParamSize)).ToList() },
+                new Series { Label = "size of the weights", Color = "#2563eb", Points = rows.Select(r => (r.Step, r.ParamSize)).ToList() },
                 new Series { Label = "unseen accuracy", Color = "#dc2626", Points = rows.Select(r => (r.Step, r.TestAcc)).ToList(), Axis = 1 },
             ],
             new RightAxis

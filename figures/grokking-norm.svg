@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="460" viewBox="0 0 900 460" font-family="ui-sans-serif,system-ui,Segoe UI,Helvetica,Arial,sans-serif">
 <rect width="900" height="460" fill="#ffffff"/>
-<text x="78" y="26" font-size="17" font-weight="600" fill="#64748b">Weight decay shrinks the numbers as the rule appears</text>
+<text x="78" y="26" font-size="17" font-weight="600" fill="#64748b">Weight decay shrinks the weights as the rule appears</text>
 <line x1="78.0" y1="408.0" x2="668.0" y2="408.0" stroke="#e2e8f0" stroke-width="1"/>
 <text x="68.0" y="412.5" font-size="13" fill="#64748b" text-anchor="end">0.0</text>
 <line x1="78.0" y1="317.5" x2="668.0" y2="317.5" stroke="#e2e8f0" stroke-width="1"/>
@@ -28,7 +28,7 @@
 <line x1="78.0" y1="408.0" x2="668.0" y2="408.0" stroke="#94a3b8" stroke-width="1.5"/>
 <line x1="78.0" y1="46.0" x2="78.0" y2="408.0" stroke="#94a3b8" stroke-width="1.5"/>
 <text x="373.0" y="448.0" font-size="13" fill="#64748b" text-anchor="middle">training step</text>
-<text x="18" y="227.0" font-size="13" fill="#64748b" transform="rotate(-90 18 227.0)" text-anchor="middle">size of the numbers</text>
+<text x="18" y="227.0" font-size="13" fill="#64748b" transform="rotate(-90 18 227.0)" text-anchor="middle">size of the weights</text>
 <line x1="668.0" y1="46.0" x2="668.0" y2="408.0" stroke="#dc2626" stroke-width="1.5"/>
 <line x1="668.0" y1="408.0" x2="673.0" y2="408.0" stroke="#dc2626" stroke-width="1.5"/>
 <text x="678.0" y="412.5" font-size="13" fill="#dc2626">0%</text>
@@ -43,7 +43,7 @@
 <text x="722.0" y="227.0" font-size="13" fill="#dc2626" text-anchor="middle" transform="rotate(-90 722.0 227.0)">unseen accuracy</text>
 <polyline fill="none" stroke="#2563eb" stroke-width="2.6" stroke-linejoin="round" points="78.0,288.9 90.3,158.4 102.6,95.4 114.9,81.7 127.2,83.0 139.5,87.4 151.8,88.3 164.0,88.8 176.3,90.2 188.6,92.9 200.9,98.2 213.2,103.4 225.5,102.7 237.8,108.8 250.1,110.5 262.4,113.0 274.7,119.6 287.0,115.2 299.2,125.7 311.5,127.1 323.8,147.2 336.1,140.8 348.4,151.3 360.7,168.5 373.0,174.5 385.3,175.1 397.6,174.4 409.9,176.3 422.2,175.8 434.5,179.6 446.8,180.3 459.0,181.0 471.3,181.7 483.6,162.9 495.9,182.6 508.2,160.9 520.5,186.8 532.8,185.8 545.1,161.0 557.4,195.4 569.7,192.3 582.0,182.4 594.2,196.4 606.5,194.3 618.8,195.1 631.1,200.6 643.4,201.7 655.7,202.5 668.0,203.1"/>
 <line x1="738.0" y1="60.0" x2="762.0" y2="60.0" stroke="#2563eb" stroke-width="2.6"/>
-<text x="768.0" y="64.5" font-size="13" fill="#64748b">size of the numbers</text>
+<text x="768.0" y="64.5" font-size="13" fill="#64748b">size of the weights</text>
 <polyline fill="none" stroke="#dc2626" stroke-width="2.6" stroke-linejoin="round" points="78.0,400.3 90.3,373.7 102.6,346.3 114.9,341.6 127.2,338.1 139.5,335.0 151.8,334.9 164.0,335.7 176.3,335.0 188.6,333.9 200.9,333.6 213.2,332.1 225.5,331.6 237.8,329.1 250.1,329.7 262.4,323.4 274.7,318.9 287.0,317.0 299.2,307.5 311.5,270.3 323.8,237.7 336.1,236.1 348.4,185.2 360.7,117.9 373.0,88.9 385.3,89.3 397.6,90.6 409.9,83.2 422.2,92.6 434.5,78.9 446.8,71.8 459.0,71.1 471.3,64.2 483.6,135.3 495.9,63.1 508.2,89.8 520.5,57.0 532.8,59.4 545.1,58.2 557.4,46.3 569.7,47.6 582.0,46.6 594.2,46.0 606.5,46.0 618.8,46.6 631.1,46.0 643.4,46.0 655.7,46.0 668.0,46.0"/>
 <line x1="738.0" y1="80.0" x2="762.0" y2="80.0" stroke="#dc2626" stroke-width="2.6"/>
 <text x="768.0" y="84.5" font-size="13" fill="#64748b">unseen accuracy</text>

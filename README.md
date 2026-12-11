@@ -87,7 +87,7 @@ optimiser.step();
 
 ![Accuracy on training and unseen sums against the training step. Training accuracy reaches 96% by step 1,000 while unseen accuracy is at 19%. Unseen accuracy climbs to 47% at step 5,000 and 88% at step 6,000, falls back to 75% at step 8,250, and reaches 100% at step 12,000.](figures/grokking-cliff.svg)
 
-| step | train acc | unseen acc | parameter size |
+| step | train acc | unseen acc | size of the weights |
 | ---: | ---: | ---: | ---: |
 | 0 | 1.2% | 2.1% | 6.6 |
 | 750 | 91.0% | 18.3% | 18.0 |
@@ -104,7 +104,7 @@ for another 6,000 steps. At the end it answers **all 2,247 unseen sums**.
 
 ![Cross-entropy loss on the answer, on a log scale. The training loss falls to 0.4 by step 750 while the unseen loss climbs to 12, then falls to 0.07 when the rule arrives.](figures/grokking-loss.svg)
 
-![Two curves against the training step, each on its own axis. On the left axis the size of the numbers rises from 6.6 to 18.0 in the first 750 steps, then falls to 11.3. On the right axis the unseen accuracy rises from 2.0% to 100%.](figures/grokking-norm.svg)
+![Two curves against the training step, each on its own axis. On the left axis the size of the weights rises from 6.6 to 18.0 in the first 750 steps, then falls to 11.3. On the right axis the unseen accuracy rises from 2.0% to 100%.](figures/grokking-norm.svg)
 
 The figure carries two axes, one per curve. The blue line is the size of the
 parameters on the left axis. The red line is the accuracy on the unseen sums on the
@@ -115,13 +115,13 @@ as the decay pulls the numbers down and the rule takes over.
 
 Set the decay to zero and the run never gets there. The same program, with `--wd 0`:
 
-| run | unseen acc at 12,000 | parameter size |
+| run | unseen acc at 12,000 | size of the weights |
 | --- | ---: | ---: |
 | with decay | **100%** | 11.3 |
 | no decay | 20.1% | 37.7 |
 
 Without the decay the model memorizes every training sum by step 1,000 and answers
-20.1% of the unseen sums for the next 11,000 steps. The size of the parameters climbs
+20.1% of the unseen sums for the next 11,000 steps. The size of the weights climbs
 to 38 because nothing in the run charges for it, and the unseen loss reaches 59.
 
 ```bash
@@ -200,7 +200,7 @@ get right:
 
 - **The initialisation.** A framework starts an embedding at `N(0, 1)` and a linear
   layer in a uniform range. The article uses one narrow normal for every table, so
-  this file sets it in four lines. Measured by the size of the parameters, the run
+  this file sets it in four lines. Measured by the size of the weights, the run
   then starts at 6.6. Without those four lines the same run starts at 38 and ends
   at 80.7% of the unseen sums.
 - **The decay is not the same decay.** `AdamW` subtracts the decay from the weight
