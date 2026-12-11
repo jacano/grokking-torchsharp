@@ -168,13 +168,12 @@ and the two worth knowing here are:
 | command | what it does |
 | --- | --- |
 | `make control` | the same run with the decay at zero, which never learns the rule |
-| `make run ARGS="--p 13 --steps 3000"` | another modulus, or another number of steps |
+| `make run ARGS="--seed 7"` | another seed, for the run that ends at 99.8% |
 
-The defaults are `lr = 0.01`, `wd = 0.005`, 12,000 steps, and the last 2,000 steps
-take the learning rate to zero (`--anneal 2000`), so the run settles instead of
-ending on an oscillation. The small model sits close to the edge: with this decay,
-seeds 42 and 1 end at 100%, seeds 2 and 3 land near 99%, and seed 7 stops at 93%. A
-seed that sits still needs another decay, not more steps.
+The run uses `lr = 0.01`, `wd = 0.005`, 12,000 steps, and the last 2,000 steps take
+the learning rate to zero, so it settles instead of ending on an oscillation. Five
+seeds measured on this code end between 98.5% and 100% of the unseen sums: 42, 1 and
+2 at 100%, seed 7 at 99.8%, and seed 3 at 98.5%.
 
 ## Inference
 
@@ -201,14 +200,9 @@ All four are unseen sums.
 A model does not answer a question, it spreads a chance over the options. `make explain
 PAIR=12+35` writes the 53 probabilities the saved model gives to one sum
 (`runs/probabilities.csv`) and draws them (`figures/grokking-probabilities.svg`).
-
-| the saved model | chance it gives to the right answer, 47 |
-| --- | ---: |
-| after 750 steps, with the train set memorized | under 0.01% |
-| after 12,000 steps, when it has the rule | **97.7%** |
-
-`make explain NOTE="after 750 steps"` puts your own words in the title, which is how
-the two rows above were drawn.
+The saved model gives the right answer, 47, **97.7%** of the chance. Before the jump
+it gives unseen sums almost none: the unseen loss is 11 at step 750, which is one
+chance in sixty thousand on average.
 
 ## What the framework does not do
 
@@ -238,6 +232,6 @@ get right:
   answer must not depend on the order, so the readout has to say so.
 
 The framework also brings its own random numbers, so the seed decides the initial
-weights and the split of the sums. Change the seed and you get a different run of
-the same experiment: the jump moves, and at this size it can move out of reach, so
-the decay has a narrow window. The run in this repository is seed 42.
+weights and the split of the sums. Change the seed and you get a different run of the
+same experiment: the jump moves and the curve changes shape, though the five seeds
+measured here all end in the high nineties. The run in this repository is seed 42.

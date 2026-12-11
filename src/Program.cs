@@ -48,34 +48,27 @@ internal static class Program
 
     private static void Main(string[] args)
     {
-        long p = (long)Number(args, "p", P);
-        int steps = (int)Number(args, "steps", Steps);
-        int batch = (int)Number(args, "batch", Batch);
         double wd = Number(args, "wd", Wd);
-        double lr = Number(args, "lr", Lr);
         int seed = (int)Number(args, "seed", Seed);
-        int evalEvery = (int)Number(args, "eval-every", EvalEvery);
-        int anneal = (int)Number(args, "anneal", Anneal);
         string infer = Arg(args, "infer");
         string explain = Arg(args, "explain");
-        string note = Arg(args, "note");
         bool save = Has(args, "save");
 
         torch.manual_seed(seed); // the framework brings its own random numbers
         var started = DateTime.UtcNow;
 
         // ---- the task ----------------------------------------------------
-        var (all, cut) = Split(p);
+        var (all, cut) = Split();
         List<(long A, long B)> trainPairs = all.Take(cut).ToList();
         List<(long A, long B)> testPairs = all.Skip(cut).ToList();
-        WriteRawData(trainPairs, testPairs, p);
-        (Tensor trainX, Tensor trainY) = Tensors(trainPairs, p);
-        (Tensor testX, Tensor testY) = Tensors(testPairs, p);
+        WriteRawData(trainPairs, testPairs);
+        (Tensor trainX, Tensor trainY) = Tensors(trainPairs);
+        (Tensor testX, Tensor testY) = Tensors(testPairs);
         Console.WriteLine(
-            $"task: modular addition mod {p} | {p * p} pairs | train {trainPairs.Count} | test {testPairs.Count} | raw copies in {DataDir}/");
+            $"task: addition modulo {P} | {P * P} sums | train {trainPairs.Count} | test {testPairs.Count} | raw copies in {DataDir}/");
 
         // ---- the model ---------------------------------------------------
-        var model = new Transformer((int)p, NEmbd);
+        var model = new Transformer(P, NEmbd);
         // The framework brings its own default initialisation: N(0,1) for an
         // embedding, a uniform range for a linear layer. The article uses one
         // narrow normal for every table, so the run starts from a small model.
@@ -94,8 +87,8 @@ internal static class Program
                 return;
             }
             model.load(SavePath); // one line, and the trained weights are back
-            if (infer.Length > 0) Ask(model, infer, p);
-            else Explain(model, explain, p, note);
+            if (infer.Length > 0) Ask(model, infer);
+            else Explain(model, explain);
             return;
         }
 
@@ -105,13 +98,12 @@ internal static class Program
         // and the two betas this run was tuned with. AdamW would shrink the weights
         // after the step instead of riding on the gradient, and this task never jumps
         // that way: see the README.
-        using var optimiser = optim.Adam(model.parameters(), lr: lr, beta1: 0.85, beta2: 0.99, weight_decay: wd);
+        using var optimiser = optim.Adam(model.parameters(), lr: Lr, beta1: 0.85, beta2: 0.99, weight_decay: wd);
         Directory.CreateDirectory(Path.GetDirectoryName(CsvPath) ?? ".");
         // The logged train figure always measures the same pairs, so the curve does
-        // not jump with the batch. With a small modulus it is the whole train set.
-        int evalCount = Math.Min(EvalTrain, trainPairs.Count);
-        Tensor evalX = trainX.narrow(0, 0, evalCount);
-        Tensor evalY = trainY.narrow(0, 0, evalCount);
+        // not jump with the batch.
+        Tensor evalX = trainX.narrow(0, 0, EvalTrain);
+        Tensor evalY = trainY.narrow(0, 0, EvalTrain);
 
         (double Loss, double Acc) Check(Tensor x, Tensor y)
         {
@@ -142,16 +134,16 @@ internal static class Program
 
             LogRow(0);
 
-            for (int step = 0; step < steps; step++)
+            for (int step = 0; step < Steps; step++)
             {
                 // The last steps take the learning rate to zero, so the run settles on
                 // the solution it found instead of ending on a bad oscillation.
-                if (anneal > 0 && step >= steps - anneal)
+                if (step >= Steps - Anneal)
                     foreach (var group in optimiser.ParamGroups)
-                        group.LearningRate = lr * (steps - step) / (double)anneal;
+                        group.LearningRate = Lr * (Steps - step) / (double)Anneal;
 
                 using var scope = torch.NewDisposeScope();
-                Tensor index = torch.randint(0, trainPairs.Count, new long[] { batch });
+                Tensor index = torch.randint(0, trainPairs.Count, new long[] { Batch });
                 Tensor logits = model.forward(trainX.index_select(0, index));
                 Tensor loss = lossFn.forward(logits, trainY.index_select(0, index));
 
@@ -159,7 +151,7 @@ internal static class Program
                 loss.backward();          // the whole backward pass: one line
                 optimiser.step();         // Adam and the decay, one line
 
-                if ((step + 1) % evalEvery == 0 || step == steps - 1) LogRow(step + 1);
+                if ((step + 1) % EvalEvery == 0 || step == Steps - 1) LogRow(step + 1);
             }
         }
 
@@ -173,18 +165,18 @@ internal static class Program
         Console.WriteLine($"wrote the figures to {FigDir}/");
 
         foreach ((long a, long b) in new[] { (12L, 35L), (7L, 44L), (50L, 50L), (0L, 13L) })
-            Ask(model, $"{a}+{b}", p);
+            Ask(model, $"{a}+{b}");
         Console.WriteLine($"total {(DateTime.UtcNow - started).TotalSeconds:F0}s");
     }
 
     // -----------------------------------------------------------------------
 
     /// <summary>Every pair, shuffled once. The first TrainFrac of them trains, the rest tests.</summary>
-    private static (List<(long A, long B)> Pairs, int Cut) Split(long p)
+    private static (List<(long A, long B)> Pairs, int Cut) Split()
     {
         List<(long, long)> pairs = [];
-        for (long a = 0; a < p; a++)
-            for (long b = 0; b < p; b++)
+        for (long a = 0; a < P; a++)
+            for (long b = 0; b < P; b++)
                 pairs.Add((a, b));
         long[] order = torch.randperm(pairs.Count).data<long>().ToArray();
         List<(long A, long B)> shuffled = [.. order.Select(i => pairs[(int)i])];
@@ -192,7 +184,7 @@ internal static class Program
     }
 
     /// <summary>Two tokens per pair, and the number the model must give.</summary>
-    private static (Tensor X, Tensor Y) Tensors(List<(long A, long B)> pairs, long p)
+    private static (Tensor X, Tensor Y) Tensors(List<(long A, long B)> pairs)
     {
         long[] inputs = new long[pairs.Count * 2];
         long[] answers = new long[pairs.Count];
@@ -201,39 +193,39 @@ internal static class Program
             (long a, long b) = pairs[i];
             inputs[i * 2] = a;
             inputs[i * 2 + 1] = b;
-            answers[i] = (a + b) % p;
+            answers[i] = (a + b) % P;
         }
         return (torch.tensor(inputs).reshape(pairs.Count, 2), torch.tensor(answers));
     }
 
     /// <summary>Write both splits as plain text, in the shape the model reads.</summary>
-    private static void WriteRawData(List<(long A, long B)> train, List<(long A, long B)> test, long p)
+    private static void WriteRawData(List<(long A, long B)> train, List<(long A, long B)> test)
     {
         Directory.CreateDirectory(DataDir);
         // A newline per line, always: the same bytes on Windows, Linux and macOS,
         // so a run never shows the files as modified.
-        File.WriteAllText(Path.Combine(DataDir, "train.txt"), Lines(train, p));
-        File.WriteAllText(Path.Combine(DataDir, "test.txt"), Lines(test, p));
+        File.WriteAllText(Path.Combine(DataDir, "train.txt"), Lines(train));
+        File.WriteAllText(Path.Combine(DataDir, "test.txt"), Lines(test));
     }
 
-    private static string Lines(List<(long A, long B)> pairs, long p) =>
-        string.Join('\n', pairs.Select(x => $"{x.A} + {x.B} = {(x.A + x.B) % p}")) + "\n";
+    private static string Lines(List<(long A, long B)> pairs) =>
+        string.Join('\n', pairs.Select(x => $"{x.A} + {x.B} = {(x.A + x.B) % P}")) + "\n";
 
     /// <summary>One number for the whole model: how large the parameters are together.</summary>
     private static double ParamSize(torch.nn.Module<Tensor, Tensor> model) =>
         Math.Sqrt((double)model.parameters().Sum(parameter => parameter.detach().pow(2).sum().item<float>()));
 
     /// <summary>Print the answer for "a+b" and the two runners-up.</summary>
-    private static void Ask(torch.nn.Module<Tensor, Tensor> model, string expression, long p)
+    private static void Ask(torch.nn.Module<Tensor, Tensor> model, string expression)
     {
-        if (!Parse(expression, p, out long a, out long b)) return;
-        double[] probs = Distribution(model, a, b, p);
+        if (!Parse(expression, out long a, out long b)) return;
+        double[] probs = Distribution(model, a, b);
         (double value, long index)[] ranked = probs
             .Select((value, index) => (value, (long)index))
             .OrderByDescending(x => x.value)
             .Take(3)
             .ToArray();
-        string best = ranked[0].index == (a + b) % p ? "ok" : "wrong";
+        string best = ranked[0].index == (a + b) % P ? "ok" : "wrong";
         string top = string.Join(", ", ranked.Select(x => $"{x.index} ({x.value * 100:F0}%)"));
         Console.WriteLine($"inference {a}+{b} = {ranked[0].index}  [{best}]  top: {top}");
     }
@@ -245,10 +237,10 @@ internal static class Program
     /// figure is that spread, and the number in the article is the height of the
     /// tallest bar.
     /// </summary>
-    private static void Explain(torch.nn.Module<Tensor, Tensor> model, string expression, long p, string note)
+    private static void Explain(torch.nn.Module<Tensor, Tensor> model, string expression)
     {
-        if (!Parse(expression, p, out long a, out long b)) return;
-        double[] probs = Distribution(model, a, b, p);
+        if (!Parse(expression, out long a, out long b)) return;
+        double[] probs = Distribution(model, a, b);
 
         Directory.CreateDirectory(Path.GetDirectoryName(ProbabilityCsv) ?? ".");
         using (StreamWriter writer = new(ProbabilityCsv))
@@ -259,26 +251,26 @@ internal static class Program
                 writer.WriteLine($"{token},{probs[token]:F6}");
         }
 
-        int answer = (int)((a + b) % p);
+        int answer = (int)((a + b) % P);
         Plot.WriteDistribution(
             ProbabilityCsv,
             Path.Combine(FigDir, "grokking-probabilities.svg"),
-            $"The chance the network gives to each answer, for {a} + {b}" + (note.Length > 0 ? $" — {note}" : ""),
+            $"The chance the network gives to each answer, for {a} + {b}",
             answer);
         Console.WriteLine($"wrote {ProbabilityCsv} and {FigDir}/grokking-probabilities.svg");
         Console.WriteLine($"the answer is {answer}, and the model gives it {probs[answer] * 100:F1}%");
     }
 
-    /// <summary>One probability per answer token, the way the model spreads them.</summary>
-    private static double[] Distribution(torch.nn.Module<Tensor, Tensor> model, long a, long b, long p)
+    /// <summary>One probability per answer, the way the model spreads them.</summary>
+    private static double[] Distribution(torch.nn.Module<Tensor, Tensor> model, long a, long b)
     {
         using var scope = torch.NewDisposeScope();
         Tensor prompt = torch.tensor(new long[] { a, b }).reshape(1, 2);
-        Tensor probs = model.forward(prompt).squeeze(0).softmax(0); // the p number tokens
+        Tensor probs = model.forward(prompt).squeeze(0).softmax(0);
         return [.. probs.data<float>().ToArray().Select(value => (double)value)];
     }
 
-    private static bool Parse(string expression, long p, out long a, out long b)
+    private static bool Parse(string expression, out long a, out long b)
     {
         string[] parts = expression.Split('+');
         if (parts.Length != 2 || !long.TryParse(parts[0].Trim(), out long first) || !long.TryParse(parts[1].Trim(), out long second))
@@ -288,8 +280,8 @@ internal static class Program
             b = 0;
             return false;
         }
-        a = ((first % p) + p) % p;
-        b = ((second % p) + p) % p;
+        a = ((first % P) + P) % P;
+        b = ((second % P) + P) % P;
         return true;
     }
 

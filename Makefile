@@ -10,7 +10,6 @@
 
 DOTNET ?= dotnet
 PAIR   ?= 12+35
-NOTE   ?= with the saved model
 ARGS   ?=
 
 .DEFAULT_GOAL := validate
@@ -27,7 +26,7 @@ help:
 	@echo make explain    draw every answer it considered for one sum
 	@echo make clean      remove the build output
 	@echo make publish MESSAGE=what changed   validate, commit and push
-	@echo Extra flags go through ARGS, as in: make run ARGS=--p 13 --steps 3000
+	@echo Extra flags go through ARGS, as in: make run ARGS=--seed 7
 
 build:
 	$(DOTNET) build -c Release
@@ -65,7 +64,7 @@ infer:
 # A model does not answer, it spreads a chance over the options. This writes the
 # 53 probabilities for one sum to runs/probabilities.csv and draws them.
 explain:
-	$(DOTNET) run -c Release -- --explain $(PAIR) --note "$(NOTE)"
+	$(DOTNET) run -c Release -- --explain $(PAIR)
 
 clean:
 	$(DOTNET) clean
