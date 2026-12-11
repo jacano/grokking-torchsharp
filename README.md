@@ -3,7 +3,7 @@
 This repository is the companion code for the article
 **[Grokking: the jump from memory to rule](https://jacano.github.io/blog/grokking-from-memory-to-rule/)**.
 
-It trains a small transformer on one arithmetic task and shows the moment when the
+It trains a small transformer on addition modulo 53 and shows the moment when the
 model stops memorizing and starts generalizing. The experiment is two C# files: the
 task, the model, the training loop and the figures. TorchSharp carries the automatic
 differentiation, so the model is one class and the training loop is a handful of lines.

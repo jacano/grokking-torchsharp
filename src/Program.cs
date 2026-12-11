@@ -5,7 +5,7 @@
 //   dotnet run -c Release -- --infer 12+35      # ask the saved model
 //   dotnet run -c Release -- --explain 12+35    # draw the 53 answers it considered
 //
-// The task is modular addition, the model is one transformer block of 7,672
+// The task is addition modulo 53, the model is one transformer block of 7,672
 // parameters, and the whole experiment is this file. TorchSharp carries the
 // autograd, the layers and the optimizer, so what is left here is WHAT the model
 // is and HOW it is trained.
