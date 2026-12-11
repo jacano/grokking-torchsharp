@@ -103,13 +103,13 @@ public static class Plot
         string loss = Chart(
             "The training loss falls first; the unseen loss waits for the rule",
             xLabel,
-            "cross-entropy loss on the answer (log scale)",
+            "loss on the answer (log scale)",
             last, Log10(0.01), Log10(ceiling),
             [Log10(0.01), Log10(0.1), Log10(1.0), Log10(10.0)],
             v => { double value = Math.Pow(10.0, v); return value >= 1.0 ? F(value, 0) : F(value, 2); },
             [
-                new Series { Label = "training", Color = "#2563eb", Points = rows.Select(r => (r.Step, Log10(r.TrainLoss))).ToList() },
-                new Series { Label = "unseen", Color = "#dc2626", Points = rows.Select(r => (r.Step, Log10(r.TestLoss))).ToList() },
+                new Series { Label = "training sums", Color = "#2563eb", Points = rows.Select(r => (r.Step, Log10(r.TrainLoss))).ToList() },
+                new Series { Label = "unseen sums", Color = "#dc2626", Points = rows.Select(r => (r.Step, Log10(r.TestLoss))).ToList() },
             ],
             null,
             null);
@@ -133,7 +133,7 @@ public static class Plot
             ],
             new RightAxis
             {
-                Label = "accuracy on unseen sums",
+                Label = "unseen accuracy",
                 Min = 0.0,
                 Max = 1.0,
                 Ticks = [0.0, 0.25, 0.5, 0.75, 1.0],

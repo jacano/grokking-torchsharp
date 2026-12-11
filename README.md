@@ -14,7 +14,7 @@ differentiation, so the model is one class and the training loop is a handful of
 | dependencies | TorchSharp + libtorch |
 | the model | **one block, 28 dimensions, one head: 7,672 parameters** |
 | a full run | **about 15 seconds** |
-| result | **100% of the 2,247 unseen pairs** |
+| result | **100% of the 2,247 unseen sums** |
 
 ## The library
 
@@ -96,15 +96,15 @@ optimiser.step();
 | 7,000 | 100% | 100% | 11.9 |
 | 12,000 | 100% | **100%** | 11.3 |
 
-The model has its training pairs by step 4,000, and the unseen accuracy then climbs
-for another 3,000 steps. At the end it answers **all 2,247 pairs it never saw**.
+The model has its training sums by step 4,000, and the accuracy on the unseen sums then climbs
+for another 3,000 steps. At the end it answers **all 2,247 unseen sums**.
 
 ![Cross-entropy loss on the answer, on a log scale. The training loss falls to 0.3 by step 750 while the unseen loss climbs to 11, then falls to 0.07 when the rule arrives.](figures/grokking-loss.svg)
 
 ![Two curves against the training step, each on its own axis. On the left axis the size of the numbers rises from 7.0 to 18.1 in the first 750 steps, then falls to 11.3. On the right axis the unseen accuracy rises from 2.0% to 100%.](figures/grokking-norm.svg)
 
 The figure carries two axes, one per curve. The blue line is the size of the
-parameters on the left axis. The red line is the accuracy on unseen pairs on the
+parameters on the left axis. The red line is the accuracy on the unseen sums on the
 right axis. The size grows while the model stores a table of answers, and it falls
 as the decay pulls the numbers down and the rule takes over.
 
@@ -118,8 +118,8 @@ Set the decay to zero and the run never gets there. The same program, with `--wd
 | no decay | 20.2% | 37.0 |
 | AdamW with decay 0.005 | 20.5% | 31.9 |
 
-Without the decay the model memorizes every training pair by step 1,000 and answers
-20.2% of the unseen ones for the next 11,000 steps. The size of the parameters climbs
+Without the decay the model memorizes every training sum by step 1,000 and answers
+20.2% of the unseen sums for the next 11,000 steps. The size of the parameters climbs
 to 37 because nothing in the run charges for it, and the unseen loss reaches 44.
 
 ```bash
@@ -146,7 +146,7 @@ The run takes about 15 seconds and writes three things:
 
 | Where | What |
 | --- | --- |
-| `data/train.txt`, `data/test.txt` | the two splits, one pair per line: 562 lines and 2,247 lines |
+| `data/train.txt`, `data/test.txt` | the two splits, one sum per line: 562 lines and 2,247 lines |
 | `runs/grokking.csv` | the logged numbers of every step |
 | `figures/` | the figures in this article |
 
@@ -155,10 +155,10 @@ Each row of `runs/grokking.csv` has six columns:
 | Column | Meaning |
 | --- | --- |
 | `step` | training step |
-| `train_loss` | cross-entropy on the answer over 512 training pairs |
-| `train_acc` | exact match on those pairs |
-| `test_loss` | cross-entropy on the answer over all 2,247 unseen pairs |
-| `test_acc` | exact match on the unseen pairs |
+| `train_loss` | cross-entropy on the answer over 512 training sums |
+| `train_acc` | exact match on those sums |
+| `test_loss` | cross-entropy on the answer over all 2,247 unseen sums |
+| `test_acc` | exact match on the unseen sums |
 | `param_norm` | L2 norm of all 7,672 parameters: the square root of the sum of their squares |
 
 The repository has a `Makefile` with one target per action. `make help` lists them,
@@ -193,7 +193,7 @@ inference 50+50 = 47  [ok]  top: 47 (99%), 16 (0%), 43 (0%)
 inference 0+13 = 13  [ok]  top: 13 (98%), 9 (0%), 39 (0%)
 ```
 
-All four are unseen pairs.
+All four are unseen sums.
 
 ## What the model is thinking
 
@@ -223,7 +223,7 @@ get right:
 - **The decay is not the same decay.** `AdamW` subtracts the decay from the weight
   outside the update, and `Adam` adds it to the gradient, as microgpt does. With
   `AdamW` and `wd = 0.005` this run never jumps: it ends at 20.5% of the unseen
-  pairs with the parameter norm at 32, because the decay stays outside the gradient.
+  sums with the parameter norm at 32, because the decay stays outside the gradient.
   With `Adam` and the decay inside the gradient, **`wd = 0.005` works**, and the
   norm settles at 11.3. Two names for the same word, two different runs. `--adamw`
   runs the first one.
@@ -237,6 +237,6 @@ get right:
   answer must not depend on the order, so the readout has to say so.
 
 The framework also brings its own random numbers, so the seed decides the initial
-weights and the split of the pairs. Change the seed and you get a different run of
+weights and the split of the sums. Change the seed and you get a different run of
 the same experiment: the jump moves, and at this size it can move out of reach, so
 the decay has a narrow window. The run in this repository is seed 42.
