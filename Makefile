@@ -9,21 +9,17 @@
 # few hundred megabytes.
 
 DOTNET ?= dotnet
-PAIR   ?= 12+35
 ARGS   ?=
 
 .DEFAULT_GOAL := validate
 
-.PHONY: help build lint format validate run control save infer explain clean publish status
+.PHONY: help build lint format validate run control clean publish status
 
 help:
 	@echo make build      compile in Release
 	@echo make validate   build and check the formatting
 	@echo make run        the full run: 12,000 steps, about 15 seconds
 	@echo make control    the run without weight decay: the rule never arrives
-	@echo make save       train and keep the model in model.pt
-	@echo make infer      ask the saved model, PAIR=12+35 by default
-	@echo make explain    draw every answer it considered for one sum
 	@echo make clean      remove the build output
 	@echo make publish MESSAGE=what changed   validate, commit and push
 	@echo Extra flags go through ARGS, as in: make run ARGS=--seed 7
@@ -51,20 +47,7 @@ run: build
 # puts back is the previous one.
 control: build
 	$(DOTNET) run -c Release --no-build -- --wd 0 $(ARGS)
-	git checkout -- runs figures data
-
-save: build
-	$(DOTNET) run -c Release --no-build -- --save
-
-# TorchSharp keeps the whole state dictionary, so saving the model and loading it
-# again are one line each.
-infer:
-	$(DOTNET) run -c Release -- --infer $(PAIR)
-
-# A model does not answer, it spreads a chance over the options. This draws the
-# 53 chances for one sum.
-explain:
-	$(DOTNET) run -c Release -- --explain $(PAIR)
+	git checkout -- runs figures
 
 clean:
 	$(DOTNET) clean

@@ -1,15 +1,13 @@
-// Grokking in a tiny transformer.
+// Grokking in a tiny transformer: addition modulo 53.
 //
-//   dotnet run -c Release                       # train, log the CSV, write the figures
-//   dotnet run -c Release -- --save             # the same, and keep the model
-//   dotnet run -c Release -- --infer 12+35      # ask the saved model
-//   dotnet run -c Release -- --explain 12+35    # draw every answer it considered
+//   dotnet run -c Release                 # train, log, draw the figures, answer
+//   dotnet run -c Release -- --wd 0       # the control: no decay, no rule
+//   dotnet run -c Release -- --seed 3     # another seed
 //
-// Addition modulo 53, one transformer block of 6,888 parameters, and the whole
-// experiment is this file. The model reads two tokens, one per operand: one
-// attention step lets each number see the other, a small MLP follows, and the two
-// positions vote on the answer. A run takes about 15 seconds, and the article is
-// at https://jacano.github.io/blog/grokking-from-memory-to-rule/
+// The model is one transformer block of 6,888 parameters. TorchSharp carries the
+// autograd, the layers and the optimizer, so what is left here is what the model
+// is and how it is trained. A run takes about 15 seconds, and the article is at
+// https://jacano.github.io/blog/grokking-from-memory-to-rule/
 
 using TorchSharp;
 using TorchSharp.Modules;
@@ -22,9 +20,9 @@ internal static class Program
 {
     // Settings. The article uses exactly these values.
     private const int P = 53;             // the modulus: answers go from 0 to 52
-    private const double TrainFrac = 0.2; // 20% of the pairs train the model
+    private const double TrainFrac = 0.2; // 20% of the sums train the model
     private const int NEmbd = 28;         // width of the vector at each position
-    private const int Batch = 128;        // pairs read per training step
+    private const int Batch = 128;        // sums read per training step
     private const double Lr = 0.01;       // learning rate
     private const double Wd = 0.005;      // weight decay. It is what picks the rule over the table.
     private const int Steps = 12000;      // training steps
@@ -34,17 +32,11 @@ internal static class Program
 
     private const string CsvPath = "runs/grokking.csv";
     private const string FigDir = "figures";
-    private const string SavePath = "model.pt"; // written by --save, not part of the repo
 
     private static void Main(string[] args)
     {
-        double wd = Number(args, "wd", Wd);
-        int seed = (int)Number(args, "seed", Seed);
-        string infer = Arg(args, "infer");
-        string explain = Arg(args, "explain");
-        bool save = args.Contains("--save");
-
-        torch.manual_seed(seed); // the framework brings its own random numbers
+        torch.manual_seed((int)Flag(args, "seed", Seed)); // the framework brings its own random numbers
+        double wd = Flag(args, "wd", Wd);
         var started = DateTime.UtcNow;
 
         // ---- the task ----------------------------------------------------
@@ -57,36 +49,22 @@ internal static class Program
 
         // ---- the model ---------------------------------------------------
         var model = new Transformer(P, NEmbd);
-        // The framework brings its own default initialisation: N(0,1) for an
-        // embedding, a uniform range for a linear layer. The article uses one
-        // narrow normal for every table, so the run starts from a small model.
+        // The framework brings its own default initialisation: N(0,1) for an embedding,
+        // a uniform range for a linear layer. This run starts every table from one
+        // narrow normal instead, because a smaller start is what finds the rule.
         using (torch.no_grad())
             foreach ((string _, Parameter parameter) in model.named_parameters())
                 parameter.normal_(0, 0.08);
-        long nParams = model.parameters().Sum(parameter => parameter.numel());
-        Console.WriteLine($"model: {nParams} params | embd {NEmbd} | one block | one head");
+        Console.WriteLine($"model: {model.parameters().Sum(p => p.numel())} params | embd {NEmbd} | one block | one head");
 
-        // ---- inference or one sum, from the saved weights -----------------
-        if (infer.Length > 0 || explain.Length > 0)
-        {
-            if (!File.Exists(SavePath))
-            {
-                Console.WriteLine($"no {SavePath} yet: train with --save first");
-                return;
-            }
-            model.load(SavePath); // one line, and the trained weights are back
-            if (infer.Length > 0) Ask(model, infer);
-            else Explain(model, explain);
-            return;
-        }
-
-        // ---- training ----------------------------------------------------
+        // ---- train, and log one row every EvalEvery steps ----------------
         var lossFn = new CrossEntropyLoss();
         // Adam with the decay added to the gradient, and the two betas this run was
         // tuned with. AdamW would shrink the weights after the step, and this task
         // never jumps that way: see the README.
         using var optimiser = optim.Adam(model.parameters(), lr: Lr, beta1: 0.85, beta2: 0.99, weight_decay: wd);
         Directory.CreateDirectory(Path.GetDirectoryName(CsvPath) ?? ".");
+
         (double Loss, double Acc) Check(Tensor x, Tensor y)
         {
             using var scope = torch.NewDisposeScope();
@@ -96,12 +74,10 @@ internal static class Program
             return (loss, acc);
         }
 
-        // The writer closes before the figures read the file back.
-        using (var csv = new StreamWriter(CsvPath))
+        using (var csv = new StreamWriter(CsvPath)) // closed before the figures read it back
         {
-            csv.NewLine = "\n"; // LF everywhere, so a run never shows the CSV as modified
+            csv.NewLine = "\n";
             csv.WriteLine("step,train_loss,train_acc,test_loss,test_acc,param_norm");
-            csv.Flush();
 
             void LogRow(int step)
             {
@@ -110,8 +86,7 @@ internal static class Program
                 double size = ParamSize(model);
                 csv.WriteLine($"{step},{trainLoss:F6},{trainAcc:F6},{testLoss:F6},{testAcc:F6},{size:F4}");
                 csv.Flush();
-                Console.WriteLine(
-                    $"step {step,6} | train loss {trainLoss:F4} acc {trainAcc * 100,5:F1}% | test loss {testLoss:F4} acc {testAcc * 100,5:F1}% | size {size:F3} | {(DateTime.UtcNow - started).TotalSeconds,5:F0}s");
+                Console.WriteLine($"step {step,6} | train loss {trainLoss:F4} acc {trainAcc * 100,5:F1}% | test loss {testLoss:F4} acc {testAcc * 100,5:F1}% | size {size:F3} | {(DateTime.UtcNow - started).TotalSeconds,5:F0}s");
             }
 
             LogRow(0);
@@ -130,28 +105,24 @@ internal static class Program
                 Tensor loss = lossFn.forward(logits, trainY.index_select(0, index));
 
                 optimiser.zero_grad();
-                loss.backward();          // the whole backward pass: one line
-                optimiser.step();         // Adam and the decay, one line
+                loss.backward();   // the whole backward pass: one line
+                optimiser.step();  // Adam and the decay, one line
 
                 if ((step + 1) % EvalEvery == 0 || step == Steps - 1) LogRow(step + 1);
             }
         }
 
-        if (save)
-        {
-            model.save(SavePath); // the whole state dict, one line
-            Console.WriteLine($"saved the model to {SavePath}");
-        }
-
+        // ---- the figures, and what the model answers ----------------------
         Plot.WriteFigures(CsvPath, FigDir);
         Console.WriteLine($"wrote the figures to {FigDir}/");
-
+        foreach (string sum in new[] { "12+35", "7+44", "50+50", "0+13" }) Show(model, sum);
+        Draw(model, "12+35");
         Console.WriteLine($"total {(DateTime.UtcNow - started).TotalSeconds:F0}s");
     }
 
     // -----------------------------------------------------------------------
 
-    /// <summary>Every pair once, in a shuffled order: two tokens and the number to give.</summary>
+    /// <summary>Every sum once, in a shuffled order: two tokens and the number to give.</summary>
     private static (Tensor X, Tensor Y) Pairs()
     {
         long[] order = torch.randperm(P * P).data<long>().ToArray();
@@ -172,7 +143,7 @@ internal static class Program
         Math.Sqrt((double)model.parameters().Sum(parameter => parameter.detach().pow(2).sum().item<float>()));
 
     /// <summary>Print the answer for "a+b" and the two runners-up.</summary>
-    private static void Ask(torch.nn.Module<Tensor, Tensor> model, string expression)
+    private static void Show(torch.nn.Module<Tensor, Tensor> model, string expression)
     {
         if (Parse(expression) is not (long a, long b)) return;
         double[] probs = Distribution(model, a, b);
@@ -182,26 +153,18 @@ internal static class Program
         Console.WriteLine($"inference {a}+{b} = {ranked[0]}  [{best}]  top: {top}");
     }
 
-    /// <summary>
-    /// Write every answer the model is considering, and draw them.
-    ///
-    /// A model does not answer, it spreads a probability over the options. The
-    /// figure is that spread, and the number in the article is the height of the
-    /// tallest bar.
-    /// </summary>
-    private static void Explain(torch.nn.Module<Tensor, Tensor> model, string expression)
+    /// <summary>Draw the 53 chances the model gives to one sum, as one bar each.</summary>
+    private static void Draw(torch.nn.Module<Tensor, Tensor> model, string expression)
     {
         if (Parse(expression) is not (long a, long b)) return;
         double[] probs = Distribution(model, a, b);
-
         int answer = (int)((a + b) % P);
         string path = Path.Combine(FigDir, "grokking-probabilities.svg");
         Plot.WriteDistribution(probs, answer, $"The chance the network gives to each answer, for {a} + {b}", path);
-        Console.WriteLine($"wrote {path}");
-        Console.WriteLine($"the answer is {answer}, and the model gives it {probs[answer] * 100:F1}%");
+        Console.WriteLine($"drew {path}: {probs[answer] * 100:F1}% on {answer}");
     }
 
-    /// <summary>One probability per answer, the way the model spreads them.</summary>
+    /// <summary>One chance per answer, the way the model spreads them.</summary>
     private static double[] Distribution(torch.nn.Module<Tensor, Tensor> model, long a, long b)
     {
         using var scope = torch.NewDisposeScope();
@@ -214,27 +177,18 @@ internal static class Program
     {
         string[] parts = expression.Split('+');
         if (parts.Length != 2 || !long.TryParse(parts[0].Trim(), out long a) || !long.TryParse(parts[1].Trim(), out long b))
-        {
-            Console.WriteLine($"expected a+b, got {expression}");
             return null;
-        }
         return (((a % P) + P) % P, ((b % P) + P) % P);
     }
 
-    private static string Arg(string[] args, string name)
+    /// <summary>A number from "--name value", or the fallback when the run was given none.</summary>
+    private static double Flag(string[] args, string name, double fallback)
     {
-        string key = "--" + name;
-        for (int i = 0; i < args.Length; i++)
-        {
-            if (args[i] == key && i + 1 < args.Length) return args[i + 1];
-            if (args[i].StartsWith(key + "=", StringComparison.Ordinal)) return args[i][(key.Length + 1)..];
-        }
-        return "";
+        int at = Array.IndexOf(args, "--" + name);
+        return at >= 0 && at + 1 < args.Length
+            ? double.Parse(args[at + 1], System.Globalization.CultureInfo.InvariantCulture)
+            : fallback;
     }
-
-    private static double Number(string[] args, string name, double fallback) =>
-        Arg(args, name) is { Length: > 0 } text ? double.Parse(text, System.Globalization.CultureInfo.InvariantCulture) : fallback;
-
 }
 
 /// <summary>One transformer block, read by a linear head. TorchSharp supplies every

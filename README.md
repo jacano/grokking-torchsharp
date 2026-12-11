@@ -143,7 +143,7 @@ make run
 ship with Windows, and every target has a `dotnet` form for that case: `dotnet run -c
 Release` where the target says `make run`.
 
-The run takes about 15 seconds and writes three things:
+The run takes about 15 seconds and writes two things:
 
 | Where | What |
 | --- | --- |
@@ -174,16 +174,9 @@ the learning rate to zero, so it settles instead of ending on an oscillation. Fi
 seeds measured on this code end between 97.2% and 100% of the unseen sums: 42 and 7 at
 100%, seed 1 at 99.9%, seed 2 at 99.4%, and seed 3 at 97.2%.
 
-## Inference
+## The end of a run
 
-`model.pt` is **not** part of the repository. `make save` writes it at the end of a run
-and `make infer` reads it back. This is one line in each direction, because a framework
-keeps the whole state dictionary for you:
-
-```bash
-make save                      # train, then write model.pt
-make infer PAIR=12+35
-```
+The run answers four sums it never saw, and draws the chances for one of them:
 
 ```
 inference 12+35 = 47  [ok]  top: 47 (97%), 6 (1%), 40 (0%)
@@ -192,16 +185,11 @@ inference 50+50 = 47  [ok]  top: 47 (97%), 13 (1%), 6 (1%)
 inference 0+13 = 13  [ok]  top: 13 (95%), 20 (2%), 32 (1%)
 ```
 
-All four are unseen sums.
-
-## What the model is thinking
-
-A model does not answer a question, it spreads a chance over the options. `make explain
-PAIR=12+35` draws the 53 chances the saved model gives to one sum
-(`figures/grokking-probabilities.svg`).
-The saved model gives the right answer, 47, **97.3%** of the chance. Before the jump
-it gives unseen sums almost none: the unseen loss is 12 at step 750, which is one
-chance in a hundred thousand on average.
+A model does not answer a question, it spreads a chance over the options. The last
+figure (`figures/grokking-probabilities.svg`) is that spread for `12 + 35`, and the
+right answer, 47, takes **97.3%** of the chance. Before the jump the model gives
+unseen sums almost none: the unseen loss is 12 at step 750, which is one chance in a
+hundred thousand on average.
 
 ## What the framework does not do
 

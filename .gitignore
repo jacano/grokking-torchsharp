@@ -1,5 +1,3 @@
 bin/
 obj/
-# model.pt is written by --save. It is not part of the repository.
-model.pt
 *.log
