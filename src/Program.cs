@@ -272,7 +272,7 @@ internal static class Program
         Plot.WriteDistribution(
             ProbabilityCsv,
             Path.Combine(FigDir, "grokking-probabilities.svg"),
-            $"The chance the model gives to each answer, for {a} + {b}" + (note.Length > 0 ? $" — {note}" : ""),
+            $"The chance the network gives to each answer, for {a} + {b}" + (note.Length > 0 ? $" — {note}" : ""),
             answer);
         Console.WriteLine($"wrote {ProbabilityCsv} and {FigDir}/grokking-probabilities.svg");
         Console.WriteLine($"the answer is {answer}, and the model gives it {probs[answer] * 100:F1}%");
