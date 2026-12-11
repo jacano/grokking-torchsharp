@@ -42,7 +42,6 @@ internal static class Program
 
     private const string CsvPath = "runs/grokking.csv";
     private const string FigDir = "figures";
-    private const string DataDir = "data";
     private const string SavePath = "model.pt"; // written by --save, not part of the repo
     private const string ProbabilityCsv = "runs/probabilities.csv"; // one chance per answer
 
@@ -58,14 +57,12 @@ internal static class Program
         var started = DateTime.UtcNow;
 
         // ---- the task ----------------------------------------------------
-        var (all, cut) = Split();
-        List<(long A, long B)> trainPairs = all.Take(cut).ToList();
-        List<(long A, long B)> testPairs = all.Skip(cut).ToList();
-        WriteRawData(trainPairs, testPairs);
-        (Tensor trainX, Tensor trainY) = Tensors(trainPairs);
-        (Tensor testX, Tensor testY) = Tensors(testPairs);
-        Console.WriteLine(
-            $"task: addition modulo {P} | {P * P} sums | train {trainPairs.Count} | test {testPairs.Count} | raw copies in {DataDir}/");
+        (Tensor allX, Tensor allY) = Pairs();
+        int sums = (int)allY.shape[0];
+        int cut = (int)(sums * TrainFrac + 0.5); // the first fifth trains, the rest tests
+        Tensor trainX = allX.narrow(0, 0, cut), trainY = allY.narrow(0, 0, cut);
+        Tensor testX = allX.narrow(0, cut, sums - cut), testY = allY.narrow(0, cut, sums - cut);
+        Console.WriteLine($"task: addition modulo {P} | {sums} sums | train {cut} | test {sums - cut}");
 
         // ---- the model ---------------------------------------------------
         var model = new Transformer(P, NEmbd);
@@ -143,7 +140,7 @@ internal static class Program
                         group.LearningRate = Lr * (Steps - step) / (double)Anneal;
 
                 using var scope = torch.NewDisposeScope();
-                Tensor index = torch.randint(0, trainPairs.Count, new long[] { Batch });
+                Tensor index = torch.randint(0, trainY.shape[0], new long[] { Batch });
                 Tensor logits = model.forward(trainX.index_select(0, index));
                 Tensor loss = lossFn.forward(logits, trainY.index_select(0, index));
 
@@ -171,45 +168,21 @@ internal static class Program
 
     // -----------------------------------------------------------------------
 
-    /// <summary>Every pair, shuffled once. The first TrainFrac of them trains, the rest tests.</summary>
-    private static (List<(long A, long B)> Pairs, int Cut) Split()
+    /// <summary>Every pair once, in a shuffled order: two tokens and the number to give.</summary>
+    private static (Tensor X, Tensor Y) Pairs()
     {
-        List<(long, long)> pairs = [];
-        for (long a = 0; a < P; a++)
-            for (long b = 0; b < P; b++)
-                pairs.Add((a, b));
-        long[] order = torch.randperm(pairs.Count).data<long>().ToArray();
-        List<(long A, long B)> shuffled = [.. order.Select(i => pairs[(int)i])];
-        return (shuffled, (int)(shuffled.Count * TrainFrac + 0.5));
-    }
-
-    /// <summary>Two tokens per pair, and the number the model must give.</summary>
-    private static (Tensor X, Tensor Y) Tensors(List<(long A, long B)> pairs)
-    {
-        long[] inputs = new long[pairs.Count * 2];
-        long[] answers = new long[pairs.Count];
-        for (int i = 0; i < pairs.Count; i++)
+        long[] order = torch.randperm(P * P).data<long>().ToArray();
+        long[] tokens = new long[order.Length * 2];
+        long[] answers = new long[order.Length];
+        for (int i = 0; i < order.Length; i++)
         {
-            (long a, long b) = pairs[i];
-            inputs[i * 2] = a;
-            inputs[i * 2 + 1] = b;
+            long a = order[i] / P, b = order[i] % P;
+            tokens[i * 2] = a;
+            tokens[i * 2 + 1] = b;
             answers[i] = (a + b) % P;
         }
-        return (torch.tensor(inputs).reshape(pairs.Count, 2), torch.tensor(answers));
+        return (torch.tensor(tokens).reshape(order.Length, 2), torch.tensor(answers));
     }
-
-    /// <summary>Write both splits as plain text, in the shape the model reads.</summary>
-    private static void WriteRawData(List<(long A, long B)> train, List<(long A, long B)> test)
-    {
-        Directory.CreateDirectory(DataDir);
-        // A newline per line, always: the same bytes on Windows, Linux and macOS,
-        // so a run never shows the files as modified.
-        File.WriteAllText(Path.Combine(DataDir, "train.txt"), Lines(train));
-        File.WriteAllText(Path.Combine(DataDir, "test.txt"), Lines(test));
-    }
-
-    private static string Lines(List<(long A, long B)> pairs) =>
-        string.Join('\n', pairs.Select(x => $"{x.A} + {x.B} = {(x.A + x.B) % P}")) + "\n";
 
     /// <summary>One number for the whole model: how large the parameters are together.</summary>
     private static double ParamSize(torch.nn.Module<Tensor, Tensor> model) =>
@@ -313,8 +286,7 @@ internal static class Program
 internal sealed class Transformer : torch.nn.Module<Tensor, Tensor>
 {
     private readonly Embedding _embed;
-    private readonly Linear _wq;
-    private readonly Linear _wk;
+    private readonly Linear _wqk;
     private readonly Linear _wv;
     private readonly Linear _wo;
     private readonly Linear _fc1;
@@ -326,8 +298,7 @@ internal sealed class Transformer : torch.nn.Module<Tensor, Tensor>
     {
         _embd = embd;
         _embed = torch.nn.Embedding(vocab, embd);
-        _wq = torch.nn.Linear(embd, embd, hasBias: false);
-        _wk = torch.nn.Linear(embd, embd, hasBias: false);
+        _wqk = torch.nn.Linear(embd, embd, hasBias: false);
         _wv = torch.nn.Linear(embd, embd, hasBias: false);
         _wo = torch.nn.Linear(embd, embd, hasBias: false);
         _fc1 = torch.nn.Linear(embd, embd, hasBias: false);
@@ -343,7 +314,8 @@ internal sealed class Transformer : torch.nn.Module<Tensor, Tensor>
         // --- attention, one head: each token reads the other and itself -------
         Tensor h = RmsNorm(x);
         // The score of a pair of tokens is the dot product of their queries and keys.
-        Tensor weights = (_wq.forward(h).matmul(_wk.forward(h).transpose(1, 2)) / Math.Sqrt(_embd)).softmax(-1);
+        Tensor qk = _wqk.forward(h);
+        Tensor weights = (qk.matmul(qk.transpose(1, 2)) / Math.Sqrt(_embd)).softmax(-1);
         x = x + _wo.forward(weights.matmul(_wv.forward(h)));
 
         // --- MLP: one hidden layer of the same width, the non-linearity, and back

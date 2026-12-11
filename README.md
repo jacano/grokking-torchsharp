@@ -12,7 +12,7 @@ differentiation, so the model is one class and the training loop is a handful of
 | --- | ---: |
 | runtime | .NET 11 |
 | dependencies | TorchSharp + libtorch |
-| the model | **one block, 28 dimensions, one head: 7,672 parameters** |
+| the model | **one block, 28 dimensions, one head: 6,888 parameters** |
 | a full run | **about 15 seconds** |
 | result | **100% of the 2,247 unseen sums** |
 
@@ -42,8 +42,9 @@ public override Tensor forward(Tensor index)
 
     // --- attention, one head: each token reads the other and itself -------
     Tensor h = RmsNorm(x);
-    // The score of a pair of tokens is the dot product of their queries and keys.
-    Tensor weights = (_wq.forward(h).matmul(_wk.forward(h).transpose(1, 2)) / Math.Sqrt(_embd)).softmax(-1);
+    // The score of a pair of tokens is the dot product of their two questions.
+    Tensor qk = _wqk.forward(h);
+    Tensor weights = (qk.matmul(qk.transpose(1, 2)) / Math.Sqrt(_embd)).softmax(-1);
     x = x + _wo.forward(weights.matmul(_wv.forward(h)));
 
     // --- MLP: one hidden layer of the same width, the non-linearity, and back
@@ -64,15 +65,15 @@ no `=` sign and no position table:
   which number arrived first.
 
 That leaves four pieces: the embedding table, one attention step, one MLP and the
-readout. The 7,672 parameters are:
+readout. The 6,888 parameters are:
 
 | Piece | Parameters |
 | --- | ---: |
 | the table of number vectors, 53 × 28 | 1,484 |
-| the four attention projections, 4 × 28 × 28 | 3,136 |
+| the three attention projections, 3 × 28 × 28 | 2,352 |
 | the two MLP layers, 2 × 28 × 28 | 1,568 |
 | the readout, 28 × 53 | 1,484 |
-| **total** | **7,672** |
+| **total** | **6,888** |
 
 The three lines that replace the whole backward pass and the optimizer:
 
@@ -84,27 +85,26 @@ optimiser.step();
 
 ## The result
 
-![Accuracy on training and unseen sums against the training step. Training accuracy reaches 97% by step 1,000 while unseen accuracy is at 20%. Unseen accuracy climbs to 60% at step 4,500, to 95% at step 6,000 and to 100% at step 7,000, and stays there.](figures/grokking-cliff.svg)
+![Accuracy on training and unseen sums against the training step. Training accuracy reaches 96% by step 1,000 while unseen accuracy is at 19%. Unseen accuracy climbs to 47% at step 5,000 and 88% at step 6,000, falls back to 75% at step 8,250, and reaches 100% at step 12,000.](figures/grokking-cliff.svg)
 
 | step | train acc | unseen acc | parameter size |
 | ---: | ---: | ---: | ---: |
-| 0 | 0.4% | 1.4% | 7.0 |
-| 500 | 83.6% | 16.4% | 17.4 |
-| 1,000 | 96.9% | 19.8% | 18.1 |
-| 2,000 | 98.2% | 19.8% | 17.6 |
-| 3,000 | 98.4% | 20.7% | 16.8 |
-| 4,000 | 100% | 43.5% | 14.4 |
-| 5,000 | 97.3% | 75.0% | 13.7 |
-| 6,000 | 100% | 95.2% | 12.4 |
-| 7,000 | 100% | 100% | 11.9 |
+| 0 | 1.2% | 2.1% | 6.6 |
+| 750 | 91.0% | 18.3% | 18.0 |
+| 1,000 | 95.7% | 19.3% | 18.0 |
+| 3,000 | 97.9% | 21.1% | 16.9 |
+| 4,000 | 99.0% | 24.6% | 15.9 |
+| 5,000 | 99.6% | 47.0% | 14.4 |
+| 6,000 | 100% | 88.2% | 12.9 |
+| 8,250 | 93.9% | 75.3% | 13.5 |
 | 12,000 | 100% | **100%** | 11.3 |
 
-The model has its training sums by step 4,000, and the accuracy on the unseen sums then climbs
-for another 3,000 steps. At the end it answers **all 2,247 unseen sums**.
+The model has its training sums by step 6,000, and the accuracy on the unseen sums then climbs
+for another 6,000 steps. At the end it answers **all 2,247 unseen sums**.
 
-![Cross-entropy loss on the answer, on a log scale. The training loss falls to 0.3 by step 750 while the unseen loss climbs to 11, then falls to 0.07 when the rule arrives.](figures/grokking-loss.svg)
+![Cross-entropy loss on the answer, on a log scale. The training loss falls to 0.4 by step 750 while the unseen loss climbs to 12, then falls to 0.07 when the rule arrives.](figures/grokking-loss.svg)
 
-![Two curves against the training step, each on its own axis. On the left axis the size of the numbers rises from 7.0 to 18.1 in the first 750 steps, then falls to 11.3. On the right axis the unseen accuracy rises from 2.0% to 100%.](figures/grokking-norm.svg)
+![Two curves against the training step, each on its own axis. On the left axis the size of the numbers rises from 6.6 to 18.0 in the first 750 steps, then falls to 11.3. On the right axis the unseen accuracy rises from 2.0% to 100%.](figures/grokking-norm.svg)
 
 The figure carries two axes, one per curve. The blue line is the size of the
 parameters on the left axis. The red line is the accuracy on the unseen sums on the
@@ -118,11 +118,11 @@ Set the decay to zero and the run never gets there. The same program, with `--wd
 | run | unseen acc at 12,000 | parameter size |
 | --- | ---: | ---: |
 | with decay | **100%** | 11.3 |
-| no decay | 20.2% | 37.0 |
+| no decay | 20.1% | 37.7 |
 
 Without the decay the model memorizes every training sum by step 1,000 and answers
-20.2% of the unseen sums for the next 11,000 steps. The size of the parameters climbs
-to 37 because nothing in the run charges for it, and the unseen loss reaches 44.
+20.1% of the unseen sums for the next 11,000 steps. The size of the parameters climbs
+to 38 because nothing in the run charges for it, and the unseen loss reaches 59.
 
 ```bash
 dotnet run -c Release -- --wd 0
@@ -147,7 +147,6 @@ The run takes about 15 seconds and writes three things:
 
 | Where | What |
 | --- | --- |
-| `data/train.txt`, `data/test.txt` | the two splits, one sum per line: 562 lines and 2,247 lines |
 | `runs/grokking.csv` | the logged numbers of every step |
 | `figures/` | the figures in this article |
 
@@ -160,7 +159,7 @@ Each row of `runs/grokking.csv` has six columns:
 | `train_acc` | exact match on those sums |
 | `test_loss` | cross-entropy on the answer over all 2,247 unseen sums |
 | `test_acc` | exact match on the unseen sums |
-| `param_norm` | L2 norm of all 7,672 parameters: the square root of the sum of their squares |
+| `param_norm` | L2 norm of all 6,888 parameters: the square root of the sum of their squares |
 
 The repository has a `Makefile` with one target per action. `make help` lists them,
 and the two worth knowing here are:
@@ -168,12 +167,12 @@ and the two worth knowing here are:
 | command | what it does |
 | --- | --- |
 | `make control` | the same run with the decay at zero, which never learns the rule |
-| `make run ARGS="--seed 7"` | another seed, for the run that ends at 99.8% |
+| `make run ARGS="--seed 3"` | another seed, for the run that ends at 97.2% |
 
 The run uses `lr = 0.01`, `wd = 0.005`, 12,000 steps, and the last 2,000 steps take
 the learning rate to zero, so it settles instead of ending on an oscillation. Five
-seeds measured on this code end between 98.5% and 100% of the unseen sums: 42, 1 and
-2 at 100%, seed 7 at 99.8%, and seed 3 at 98.5%.
+seeds measured on this code end between 97.2% and 100% of the unseen sums: 42 and 7 at
+100%, seed 1 at 99.9%, seed 2 at 99.4%, and seed 3 at 97.2%.
 
 ## Inference
 
@@ -187,10 +186,10 @@ make infer PAIR=12+35
 ```
 
 ```
-inference 12+35 = 47  [ok]  top: 47 (98%), 21 (1%), 20 (0%)
-inference 7+44 = 51  [ok]  top: 51 (91%), 20 (2%), 29 (2%)
-inference 50+50 = 47  [ok]  top: 47 (99%), 16 (0%), 43 (0%)
-inference 0+13 = 13  [ok]  top: 13 (98%), 9 (0%), 39 (0%)
+inference 12+35 = 47  [ok]  top: 47 (97%), 6 (1%), 40 (0%)
+inference 7+44 = 51  [ok]  top: 51 (93%), 5 (1%), 39 (1%)
+inference 50+50 = 47  [ok]  top: 47 (97%), 13 (1%), 6 (1%)
+inference 0+13 = 13  [ok]  top: 13 (95%), 20 (2%), 32 (1%)
 ```
 
 All four are unseen sums.
@@ -200,9 +199,9 @@ All four are unseen sums.
 A model does not answer a question, it spreads a chance over the options. `make explain
 PAIR=12+35` writes the 53 probabilities the saved model gives to one sum
 (`runs/probabilities.csv`) and draws them (`figures/grokking-probabilities.svg`).
-The saved model gives the right answer, 47, **97.7%** of the chance. Before the jump
-it gives unseen sums almost none: the unseen loss is 11 at step 750, which is one
-chance in sixty thousand on average.
+The saved model gives the right answer, 47, **97.3%** of the chance. Before the jump
+it gives unseen sums almost none: the unseen loss is 12 at step 750, which is one
+chance in a hundred thousand on average.
 
 ## What the framework does not do
 
@@ -214,21 +213,21 @@ get right:
 - **The initialisation.** A framework starts an embedding at `N(0, 1)` and a linear
   layer in a uniform range. The article uses one narrow normal for every table, so
   this file sets it in four lines. Measured by the size of the parameters, the run
-  then starts at 7.0. Without those four lines the same run starts at 38 and ends
-  at 95.1% of the unseen sums.
+  then starts at 6.6. Without those four lines the same run starts at 38 and ends
+  at 80.7% of the unseen sums.
 - **The decay is not the same decay.** `AdamW` subtracts the decay from the weight
   outside the update, and `Adam` adds it to the gradient, which is the form this run
   needs. With `AdamW` and `wd = 0.005` this run never jumps: it ends at 20.5% of the
   unseen sums with the parameter norm at 32, because the decay stays outside the gradient.
   With `Adam` and the decay inside the gradient, **`wd = 0.005` works**, and the
   norm settles at 11.3. Two names for the same word, two different runs.
-- **The schedule.** The run reaches 100% and then oscillates around it: there is a
-  dip at step 9,000. The last 2,000 steps take the learning rate to zero, so it ends
+- **The schedule.** The run wobbles while it climbs: at step 8,250 the unseen accuracy
+  falls back to 75%. The last 2,000 steps take the learning rate to zero, so it ends
   on the solution instead of on a dip.
 - **The readout.** Reading the answer from one of the two positions looks natural and
-  fails: the same seed, the same split and the same twelve thousand steps end at 0.6%
-  of the unseen sums. Adding the two positions before the readout, one extra `sum`,
-  ends at 100%. A network with no position table cannot tell `a` from `b`, and the
+  leaves 8.8 points: the same seed, the same split and the same twelve thousand steps
+  end at 91.2% of the unseen sums. Adding the two positions before the readout, one
+  extra `sum`, ends at 100%. A network with no position table cannot tell `a` from `b`, and the
   answer must not depend on the order, so the readout has to say so.
 
 The framework also brings its own random numbers, so the seed decides the initial
