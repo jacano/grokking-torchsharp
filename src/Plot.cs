@@ -101,7 +101,7 @@ public static class Plot
         double worst = rows.Max(r => Math.Max(r.TrainLoss, r.TestLoss));
         double ceiling = new[] { 10.0, 20.0, 30.0, 50.0, 100.0, 300.0 }.FirstOrDefault(c => c >= worst, 300.0);
         string loss = Chart(
-            "The training loss falls first; the unseen loss waits for the rule",
+            "The training loss falls while the unseen loss climbs",
             xLabel,
             "loss on the answer (log scale)",
             last, Log10(0.01), Log10(ceiling),
