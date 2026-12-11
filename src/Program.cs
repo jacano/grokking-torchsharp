@@ -102,10 +102,10 @@ internal static class Program
 
         // ---- training ----------------------------------------------------
         var lossFn = new CrossEntropyLoss();
-        // Adam with the decay added to the gradient, as microgpt does, and microgpt's
-        // two betas. --adamw swaps in the other way of applying the same number: there
-        // the decay shrinks the weights after the step instead of riding on the
-        // gradient, and this task never jumps. See the README.
+        // Adam with the decay added to the gradient, which is the form that works here,
+        // and the two betas this run was tuned with. --adamw swaps in the other way of
+        // applying the same number: there the decay shrinks the weights after the step
+        // instead of riding on the gradient, and this task never jumps. See the README.
         using torch.optim.Optimizer optimiser = adamw
             ? optim.AdamW(model.parameters(), lr: lr, beta1: 0.85, beta2: 0.99, weight_decay: wd)
             : optim.Adam(model.parameters(), lr: lr, beta1: 0.85, beta2: 0.99, weight_decay: wd);

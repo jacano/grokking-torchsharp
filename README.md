@@ -30,7 +30,10 @@ dependency; and ML.NET has no autograd for a network you define yourself.
 
 ## The model, in full
 
-This is the whole architecture. There is no other file that describes it.
+This is the whole architecture. There is no other file that describes it. The
+starting point was [microgpt](https://gist.github.com/karpathy/8627fe009c40f57531cb18360106ce95),
+Andrej Karpathy's minimal GPT; the block here has been cut down since, to two
+tokens, one head and no position table.
 
 ```csharp
 public override Tensor forward(Tensor index)
@@ -219,11 +222,12 @@ get right:
 - **The initialisation.** A framework starts an embedding at `N(0, 1)` and a linear
   layer in a uniform range. The article uses one narrow normal for every table, so
   this file sets it in four lines. Measured by the size of the parameters, the run
-  then starts at 7.0.
+  then starts at 7.0. Without those four lines the same run starts at 38 and ends
+  at 95.1% of the unseen sums.
 - **The decay is not the same decay.** `AdamW` subtracts the decay from the weight
-  outside the update, and `Adam` adds it to the gradient, as microgpt does. With
-  `AdamW` and `wd = 0.005` this run never jumps: it ends at 20.5% of the unseen
-  sums with the parameter norm at 32, because the decay stays outside the gradient.
+  outside the update, and `Adam` adds it to the gradient, which is the form this run
+  needs. With `AdamW` and `wd = 0.005` this run never jumps: it ends at 20.5% of the
+  unseen sums with the parameter norm at 32, because the decay stays outside the gradient.
   With `Adam` and the decay inside the gradient, **`wd = 0.005` works**, and the
   norm settles at 11.3. Two names for the same word, two different runs. `--adamw`
   runs the first one.
