@@ -61,8 +61,8 @@ save: build
 infer:
 	$(DOTNET) run -c Release -- --infer $(PAIR)
 
-# A model does not answer, it spreads a chance over the options. This writes the
-# 53 probabilities for one sum to runs/probabilities.csv and draws them.
+# A model does not answer, it spreads a chance over the options. This draws the
+# 53 chances for one sum.
 explain:
 	$(DOTNET) run -c Release -- --explain $(PAIR)
 

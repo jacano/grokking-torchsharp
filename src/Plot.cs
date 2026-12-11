@@ -36,12 +36,6 @@ public static class Plot
     private const string TextColor = "#64748b";
     private const string GridColor = "#e2e8f0";
 
-    /// <summary>The steps an axis may be divided in, so that every tick is a round number.</summary>
-    private static readonly double[] Steps =
-        [0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000, 25000, 50000];
-
-    private static double StepFor(double range, int wanted) => Steps.FirstOrDefault(s => range / s <= wanted, Steps[^1]);
-
     public static List<Row> ReadCsv(string path)
     {
         List<Row> rows = [];
@@ -69,6 +63,17 @@ public static class Plot
     private static string F(double value, int decimals) =>
         value.ToString("F" + decimals, CultureInfo.InvariantCulture);
 
+    /// <summary>The frame every figure starts with: a white card and a title.</summary>
+    private static StringBuilder Canvas(string title)
+    {
+        StringBuilder svg = new();
+        svg.Append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"900\" height=\"460\" viewBox=\"0 0 900 460\" font-family=\"ui-sans-serif,system-ui,Segoe UI,Helvetica,Arial,sans-serif\">\n");
+        // A white card behind the chart, so the figure reads the same on a dark page.
+        svg.Append("<rect width=\"900\" height=\"460\" fill=\"#ffffff\"/>\n");
+        svg.Append($"<text x=\"78\" y=\"26\" font-size=\"17\" font-weight=\"600\" fill=\"{TextColor}\">{title}</text>\n");
+        return svg;
+    }
+
     public static void WriteFigures(string csvPath, string directory)
     {
         List<Row> rows = ReadCsv(csvPath);
@@ -90,8 +95,7 @@ public static class Plot
                 new Series { Label = "unseen sums", Color = "#dc2626", Width = 3.4, Points = rows.Select(r => (r.Step, r.TestAcc)).ToList() },
             ],
             null,
-            rows.FirstOrDefault(r => r.TestAcc >= 0.5)?.Step ?? last * 0.15,
-            "memorization");
+            rows.FirstOrDefault(r => r.TestAcc >= 0.5)?.Step ?? last * 0.15);
         File.WriteAllText(Path.Combine(directory, "grokking-cliff.svg"), accuracy);
 
         // 2. What is happening underneath: the loss on the answer, log scale.
@@ -117,15 +121,13 @@ public static class Plot
 
         // 3. The pressure: the size of the numbers and the unseen accuracy,
         //    each on its own axis.
-        double peak = rows.Max(r => r.ParamSize) * 1.05;
-        double sizeStep = StepFor(peak, 4);
-        double maxSize = Math.Ceiling(peak / sizeStep) * sizeStep;
+        double maxSize = Math.Ceiling(rows.Max(r => r.ParamSize) * 1.05 / 5.0) * 5.0;
         string size = Chart(
             "Weight decay shrinks the numbers as the rule appears",
             xLabel,
             "size of the numbers",
             last, 0.0, maxSize,
-            [.. Enumerable.Range(0, 5).Select(i => i * maxSize / 4.0)],
+            [0.0, maxSize / 4.0, maxSize / 2.0, maxSize * 3.0 / 4.0, maxSize],
             v => F(v, 1),
             [
                 new Series { Label = "size of the numbers", Color = "#2563eb", Points = rows.Select(r => (r.Step, r.ParamSize)).ToList() },
@@ -144,7 +146,7 @@ public static class Plot
     }
 
     /// <summary>
-    /// One bar per answer the model could give, from the CSV that --explain writes.
+    /// One bar per answer the model could give, from the chances --explain computed.
     ///
     /// A model does not answer a question, it spreads a chance over the options.
     /// The bar for the correct answer is the number in the article, and the whole
@@ -152,31 +154,18 @@ public static class Plot
     /// found the rule. The vertical axis is fixed at 0 to 1 so that two of these
     /// figures can be read against each other.
     /// </summary>
-    public static void WriteDistribution(string csvPath, string outPath, string title, int answer)
+    public static void WriteDistribution(double[] probs, int answer, string title, string outPath)
     {
-        List<(int Token, double Probability)> bars = [];
-        foreach (string line in File.ReadLines(csvPath).Skip(1))
-        {
-            string[] parts = line.Split(',');
-            if (parts.Length >= 2 && int.TryParse(parts[0], out int token))
-                bars.Add((token, Num(parts[1])));
-        }
-        if (bars.Count == 0) return;
-
+        if (probs.Length == 0) return;
         const double width = 900.0, height = 460.0;
         const double marginLeft = 78.0, marginTop = 46.0, marginRight = 24.0, marginBottom = 62.0;
         double plotWidth = width - marginLeft - marginRight;
         double plotHeight = height - marginTop - marginBottom;
-        double barWidth = plotWidth / bars.Count;
+        double barWidth = plotWidth / probs.Length;
         double baseline = marginTop + plotHeight;
         double Sy(double y) => marginTop + plotHeight * (1.0 - Math.Clamp(y, 0.0, 1.0));
 
-        StringBuilder svg = new();
-        svg.Append($"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{F(width, 0)}\" height=\"{F(height, 0)}\" viewBox=\"0 0 {F(width, 0)} {F(height, 0)}\" font-family=\"ui-sans-serif,system-ui,Segoe UI,Helvetica,Arial,sans-serif\">\n");
-        // A white card behind the chart, so the figure reads the same on a dark page.
-        svg.Append($"<rect width=\"{F(width, 0)}\" height=\"{F(height, 0)}\" fill=\"#ffffff\"/>\n");
-        svg.Append($"<text x=\"{F(marginLeft, 0)}\" y=\"26\" font-size=\"17\" font-weight=\"600\" fill=\"{TextColor}\">{title}</text>\n");
-
+        StringBuilder svg = Canvas(title);
         foreach (double tick in new[] { 0.0, 0.25, 0.5, 0.75, 1.0 })
         {
             double y = Sy(tick);
@@ -184,21 +173,21 @@ public static class Plot
             svg.Append($"<text x=\"{F(marginLeft - 10.0, 1)}\" y=\"{F(y + 4.5, 1)}\" font-size=\"13\" fill=\"{TextColor}\" text-anchor=\"end\">{F(tick * 100.0, 0)}%</text>\n");
         }
 
-        (int Token, double Probability) tallest = bars.MaxBy(bar => bar.Probability);
-        foreach ((int token, double probability) in bars)
+        for (int token = 0; token < probs.Length; token++)
         {
             double x = marginLeft + token * barWidth;
-            double y = Sy(probability);
+            double y = Sy(probs[token]);
             string colour = token == answer ? "#2563eb" : "#cbd5e1";
             svg.Append($"<rect x=\"{F(x + 1.0, 1)}\" y=\"{F(y, 1)}\" width=\"{F(barWidth - 2.0, 1)}\" height=\"{F(baseline - y, 1)}\" fill=\"{colour}\"/>\n");
         }
 
         // The tallest bar gets its number, because that is the answer the model gives.
-        double tallestX = marginLeft + tallest.Token * barWidth + barWidth / 2.0;
-        svg.Append($"<text x=\"{F(tallestX, 1)}\" y=\"{F(Sy(tallest.Probability) - 8.0, 1)}\" font-size=\"13\" font-weight=\"600\" fill=\"#0f172a\" text-anchor=\"middle\">{F(tallest.Probability * 100.0, 0)}%</text>\n");
+        int tallest = Array.IndexOf(probs, probs.Max());
+        double tallestX = marginLeft + tallest * barWidth + barWidth / 2.0;
+        svg.Append($"<text x=\"{F(tallestX, 1)}\" y=\"{F(Sy(probs[tallest]) - 8.0, 1)}\" font-size=\"13\" font-weight=\"600\" fill=\"#0f172a\" text-anchor=\"middle\">{F(probs[tallest] * 100.0, 0)}%</text>\n");
 
         svg.Append($"<line x1=\"{F(marginLeft, 1)}\" y1=\"{F(baseline, 1)}\" x2=\"{F(marginLeft + plotWidth, 1)}\" y2=\"{F(baseline, 1)}\" stroke=\"{AxisColor}\" stroke-width=\"1.5\"/>\n");
-        for (int token = 0; token < bars.Count; token += 10)
+        for (int token = 0; token < probs.Length; token += 10)
         {
             double x = marginLeft + token * barWidth + barWidth / 2.0;
             svg.Append($"<text x=\"{F(x, 1)}\" y=\"{F(baseline + 20.0, 1)}\" font-size=\"13\" fill=\"{TextColor}\" text-anchor=\"middle\">{token}</text>\n");
@@ -224,25 +213,21 @@ public static class Plot
         Func<double, string> yFormat,
         List<Series> series,
         RightAxis? right,
-        double? shadeUntil,
-        string shadeLabel = "memorization")
+        double? shadeUntil)
     {
         const double width = 900.0, height = 460.0;
         double marginRight = right is null ? 150.0 : 232.0;
         const double marginLeft = 78.0, marginTop = 46.0, marginBottom = 52.0;
         double plotWidth = width - marginLeft - marginRight;
         double plotHeight = height - marginTop - marginBottom;
-        double xStep = StepFor(xMax, 6);
+        double xStep = Math.Ceiling(xMax / 6.0 / 500.0) * 500.0; // at most six ticks, on round steps
 
         double Sx(double x) => marginLeft + plotWidth * Math.Clamp(x / xMax, 0.0, 1.0);
         double Sy(double y) => marginTop + plotHeight * (1.0 - Math.Clamp((y - yMin) / (yMax - yMin), 0.0, 1.0));
         double SyRight(double y, RightAxis axis) =>
             marginTop + plotHeight * (1.0 - Math.Clamp((y - axis.Min) / (axis.Max - axis.Min), 0.0, 1.0));
 
-        StringBuilder svg = new();
-        svg.Append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"900\" height=\"460\" viewBox=\"0 0 900 460\" font-family=\"ui-sans-serif,system-ui,Segoe UI,Helvetica,Arial,sans-serif\">\n");
-        svg.Append("<rect width=\"900\" height=\"460\" fill=\"#ffffff\"/>\n");
-        svg.Append($"<text x=\"{F(marginLeft, 0)}\" y=\"26\" font-size=\"17\" font-weight=\"600\" fill=\"{TextColor}\">{title}</text>\n");
+        StringBuilder svg = Canvas(title);
 
         if (shadeUntil is { } until)
         {
@@ -252,7 +237,7 @@ public static class Plot
             // for 100%, and in the middle of the band it landed next to the line for 50%.
             double labelX = Sx(until / 2.0);
             double labelY = (Sy(yTicks[^1]) + Sy(yTicks[^2])) / 2.0;
-            svg.Append($"<text x=\"{F(labelX, 1)}\" y=\"{F(labelY + 4.0, 1)}\" font-size=\"12\" fill=\"{TextColor}\" text-anchor=\"middle\">{shadeLabel}</text>\n");
+            svg.Append($"<text x=\"{F(labelX, 1)}\" y=\"{F(labelY + 4.0, 1)}\" font-size=\"12\" fill=\"{TextColor}\" text-anchor=\"middle\">memorization</text>\n");
         }
 
         foreach (double tick in yTicks)

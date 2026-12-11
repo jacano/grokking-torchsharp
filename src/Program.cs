@@ -5,16 +5,11 @@
 //   dotnet run -c Release -- --infer 12+35      # ask the saved model
 //   dotnet run -c Release -- --explain 12+35    # draw every answer it considered
 //
-// The task is addition modulo 53, the model is one transformer block of 6,888
-// parameters, and the whole experiment is this file. TorchSharp carries the
-// autograd, the layers and the optimizer, so what is left here is WHAT the model
-// is and HOW it is trained.
-//
-// The model reads two tokens, one per operand, and nothing else: no start mark,
-// no '+' sign, no position table. One attention step lets each number see the
-// other, a small MLP follows, and the two positions then vote on the answer.
-// A full run takes about 15 seconds, and the article that goes with it is at
-// https://jacano.github.io/blog/grokking-from-memory-to-rule/
+// Addition modulo 53, one transformer block of 6,888 parameters, and the whole
+// experiment is this file. The model reads two tokens, one per operand: one
+// attention step lets each number see the other, a small MLP follows, and the two
+// positions vote on the answer. A run takes about 15 seconds, and the article is
+// at https://jacano.github.io/blog/grokking-from-memory-to-rule/
 
 using TorchSharp;
 using TorchSharp.Modules;
@@ -25,9 +20,7 @@ namespace Grokking;
 
 internal static class Program
 {
-    // -----------------------------------------------------------------------
     // Settings. The article uses exactly these values.
-    // -----------------------------------------------------------------------
     private const int P = 53;             // the modulus: answers go from 0 to 52
     private const double TrainFrac = 0.2; // 20% of the pairs train the model
     private const int NEmbd = 28;         // width of the vector at each position
@@ -42,7 +35,6 @@ internal static class Program
     private const string CsvPath = "runs/grokking.csv";
     private const string FigDir = "figures";
     private const string SavePath = "model.pt"; // written by --save, not part of the repo
-    private const string ProbabilityCsv = "runs/probabilities.csv"; // one chance per answer
 
     private static void Main(string[] args)
     {
@@ -90,10 +82,9 @@ internal static class Program
 
         // ---- training ----------------------------------------------------
         var lossFn = new CrossEntropyLoss();
-        // Adam with the decay added to the gradient, which is the form that works here,
-        // and the two betas this run was tuned with. AdamW would shrink the weights
-        // after the step instead of riding on the gradient, and this task never jumps
-        // that way: see the README.
+        // Adam with the decay added to the gradient, and the two betas this run was
+        // tuned with. AdamW would shrink the weights after the step, and this task
+        // never jumps that way: see the README.
         using var optimiser = optim.Adam(model.parameters(), lr: Lr, beta1: 0.85, beta2: 0.99, weight_decay: wd);
         Directory.CreateDirectory(Path.GetDirectoryName(CsvPath) ?? ".");
         (double Loss, double Acc) Check(Tensor x, Tensor y)
@@ -185,14 +176,10 @@ internal static class Program
     {
         if (Parse(expression) is not (long a, long b)) return;
         double[] probs = Distribution(model, a, b);
-        (double value, long index)[] ranked = probs
-            .Select((value, index) => (value, (long)index))
-            .OrderByDescending(x => x.value)
-            .Take(3)
-            .ToArray();
-        string best = ranked[0].index == (a + b) % P ? "ok" : "wrong";
-        string top = string.Join(", ", ranked.Select(x => $"{x.index} ({x.value * 100:F0}%)"));
-        Console.WriteLine($"inference {a}+{b} = {ranked[0].index}  [{best}]  top: {top}");
+        int[] ranked = [.. Enumerable.Range(0, probs.Length).OrderByDescending(i => probs[i]).Take(3)];
+        string best = ranked[0] == (a + b) % P ? "ok" : "wrong";
+        string top = string.Join(", ", ranked.Select(i => $"{i} ({probs[i] * 100:F0}%)"));
+        Console.WriteLine($"inference {a}+{b} = {ranked[0]}  [{best}]  top: {top}");
     }
 
     /// <summary>
@@ -207,22 +194,10 @@ internal static class Program
         if (Parse(expression) is not (long a, long b)) return;
         double[] probs = Distribution(model, a, b);
 
-        Directory.CreateDirectory(Path.GetDirectoryName(ProbabilityCsv) ?? ".");
-        using (StreamWriter writer = new(ProbabilityCsv))
-        {
-            writer.NewLine = "\n";
-            writer.WriteLine("token,probability");
-            for (int token = 0; token < probs.Length; token++)
-                writer.WriteLine($"{token},{probs[token]:F6}");
-        }
-
         int answer = (int)((a + b) % P);
-        Plot.WriteDistribution(
-            ProbabilityCsv,
-            Path.Combine(FigDir, "grokking-probabilities.svg"),
-            $"The chance the network gives to each answer, for {a} + {b}",
-            answer);
-        Console.WriteLine($"wrote {ProbabilityCsv} and {FigDir}/grokking-probabilities.svg");
+        string path = Path.Combine(FigDir, "grokking-probabilities.svg");
+        Plot.WriteDistribution(probs, answer, $"The chance the network gives to each answer, for {a} + {b}", path);
+        Console.WriteLine($"wrote {path}");
         Console.WriteLine($"the answer is {answer}, and the model gives it {probs[answer] * 100:F1}%");
     }
 
@@ -262,14 +237,8 @@ internal static class Program
 
 }
 
-/// <summary>
-/// The whole architecture: one transformer block, read by a linear head.
-///
-/// The model reads two tokens. The attention step lets each number see the other,
-/// the MLP turns what it read into a usable vector, and both positions then vote
-/// on the answer, because addition does not care in which order the two numbers
-/// arrive. TorchSharp supplies every layer; this class supplies only the wiring.
-/// </summary>
+/// <summary>One transformer block, read by a linear head. TorchSharp supplies every
+/// layer; this class supplies only the wiring.</summary>
 internal sealed class Transformer : torch.nn.Module<Tensor, Tensor>
 {
     private readonly Embedding _embed;

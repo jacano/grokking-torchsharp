@@ -197,8 +197,8 @@ All four are unseen sums.
 ## What the model is thinking
 
 A model does not answer a question, it spreads a chance over the options. `make explain
-PAIR=12+35` writes the 53 probabilities the saved model gives to one sum
-(`runs/probabilities.csv`) and draws them (`figures/grokking-probabilities.svg`).
+PAIR=12+35` draws the 53 chances the saved model gives to one sum
+(`figures/grokking-probabilities.svg`).
 The saved model gives the right answer, 47, **97.3%** of the chance. Before the jump
 it gives unseen sums almost none: the unseen loss is 12 at step 750, which is one
 chance in a hundred thousand on average.
