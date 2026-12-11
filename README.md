@@ -155,7 +155,7 @@ Each row of `runs/grokking.csv` has six columns:
 | Column | Meaning |
 | --- | --- |
 | `step` | training step |
-| `train_loss` | cross-entropy on the answer over 512 training sums |
+| `train_loss` | cross-entropy on the answer over the 562 training sums |
 | `train_acc` | exact match on those sums |
 | `test_loss` | cross-entropy on the answer over all 2,247 unseen sums |
 | `test_acc` | exact match on the unseen sums |

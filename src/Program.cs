@@ -5,7 +5,7 @@
 //   dotnet run -c Release -- --infer 12+35      # ask the saved model
 //   dotnet run -c Release -- --explain 12+35    # draw every answer it considered
 //
-// The task is addition modulo 53, the model is one transformer block of 7,672
+// The task is addition modulo 53, the model is one transformer block of 6,888
 // parameters, and the whole experiment is this file. TorchSharp carries the
 // autograd, the layers and the optimizer, so what is left here is WHAT the model
 // is and HOW it is trained.
@@ -37,7 +37,6 @@ internal static class Program
     private const int Steps = 12000;      // training steps
     private const int Anneal = 2000;      // the last N steps take the learning rate to zero
     private const int EvalEvery = 250;    // one logged row every N steps
-    private const int EvalTrain = 512;    // training pairs in the logged train figure
     private const int Seed = 42;
 
     private const string CsvPath = "runs/grokking.csv";
@@ -51,7 +50,7 @@ internal static class Program
         int seed = (int)Number(args, "seed", Seed);
         string infer = Arg(args, "infer");
         string explain = Arg(args, "explain");
-        bool save = Has(args, "save");
+        bool save = args.Contains("--save");
 
         torch.manual_seed(seed); // the framework brings its own random numbers
         var started = DateTime.UtcNow;
@@ -97,11 +96,6 @@ internal static class Program
         // that way: see the README.
         using var optimiser = optim.Adam(model.parameters(), lr: Lr, beta1: 0.85, beta2: 0.99, weight_decay: wd);
         Directory.CreateDirectory(Path.GetDirectoryName(CsvPath) ?? ".");
-        // The logged train figure always measures the same pairs, so the curve does
-        // not jump with the batch.
-        Tensor evalX = trainX.narrow(0, 0, EvalTrain);
-        Tensor evalY = trainY.narrow(0, 0, EvalTrain);
-
         (double Loss, double Acc) Check(Tensor x, Tensor y)
         {
             using var scope = torch.NewDisposeScope();
@@ -120,7 +114,7 @@ internal static class Program
 
             void LogRow(int step)
             {
-                (double trainLoss, double trainAcc) = Check(evalX, evalY);
+                (double trainLoss, double trainAcc) = Check(trainX, trainY);
                 (double testLoss, double testAcc) = Check(testX, testY);
                 double size = ParamSize(model);
                 csv.WriteLine($"{step},{trainLoss:F6},{trainAcc:F6},{testLoss:F6},{testAcc:F6},{size:F4}");
@@ -161,8 +155,6 @@ internal static class Program
         Plot.WriteFigures(CsvPath, FigDir);
         Console.WriteLine($"wrote the figures to {FigDir}/");
 
-        foreach ((long a, long b) in new[] { (12L, 35L), (7L, 44L), (50L, 50L), (0L, 13L) })
-            Ask(model, $"{a}+{b}");
         Console.WriteLine($"total {(DateTime.UtcNow - started).TotalSeconds:F0}s");
     }
 
@@ -191,7 +183,7 @@ internal static class Program
     /// <summary>Print the answer for "a+b" and the two runners-up.</summary>
     private static void Ask(torch.nn.Module<Tensor, Tensor> model, string expression)
     {
-        if (!Parse(expression, out long a, out long b)) return;
+        if (Parse(expression) is not (long a, long b)) return;
         double[] probs = Distribution(model, a, b);
         (double value, long index)[] ranked = probs
             .Select((value, index) => (value, (long)index))
@@ -212,7 +204,7 @@ internal static class Program
     /// </summary>
     private static void Explain(torch.nn.Module<Tensor, Tensor> model, string expression)
     {
-        if (!Parse(expression, out long a, out long b)) return;
+        if (Parse(expression) is not (long a, long b)) return;
         double[] probs = Distribution(model, a, b);
 
         Directory.CreateDirectory(Path.GetDirectoryName(ProbabilityCsv) ?? ".");
@@ -243,19 +235,15 @@ internal static class Program
         return [.. probs.data<float>().ToArray().Select(value => (double)value)];
     }
 
-    private static bool Parse(string expression, out long a, out long b)
+    private static (long A, long B)? Parse(string expression)
     {
         string[] parts = expression.Split('+');
-        if (parts.Length != 2 || !long.TryParse(parts[0].Trim(), out long first) || !long.TryParse(parts[1].Trim(), out long second))
+        if (parts.Length != 2 || !long.TryParse(parts[0].Trim(), out long a) || !long.TryParse(parts[1].Trim(), out long b))
         {
             Console.WriteLine($"expected a+b, got {expression}");
-            a = 0;
-            b = 0;
-            return false;
+            return null;
         }
-        a = ((first % P) + P) % P;
-        b = ((second % P) + P) % P;
-        return true;
+        return (((a % P) + P) % P, ((b % P) + P) % P);
     }
 
     private static string Arg(string[] args, string name)
@@ -272,7 +260,6 @@ internal static class Program
     private static double Number(string[] args, string name, double fallback) =>
         Arg(args, name) is { Length: > 0 } text ? double.Parse(text, System.Globalization.CultureInfo.InvariantCulture) : fallback;
 
-    private static bool Has(string[] args, string name) => args.Contains("--" + name);
 }
 
 /// <summary>
@@ -313,7 +300,7 @@ internal sealed class Transformer : torch.nn.Module<Tensor, Tensor>
 
         // --- attention, one head: each token reads the other and itself -------
         Tensor h = RmsNorm(x);
-        // The score of a pair of tokens is the dot product of their queries and keys.
+        // The score of a pair of tokens is the dot product of their two questions.
         Tensor qk = _wqk.forward(h);
         Tensor weights = (qk.matmul(qk.transpose(1, 2)) / Math.Sqrt(_embd)).softmax(-1);
         x = x + _wo.forward(weights.matmul(_wv.forward(h)));
