@@ -21,7 +21,7 @@ internal static class Program
     // Settings. The article uses exactly these values.
     private const int P = 53;             // the modulus: answers go from 0 to 52
     private const double TrainFrac = 0.2; // 20% of the sums train the model
-    private const int NEmbd = 28;         // width of the vector at each position
+    private const int Width = 28;         // how many numbers the vector at each position holds
     private const int Batch = 128;        // sums read per training step
     private const double Lr = 0.01;       // learning rate
     private const double Wd = 0.005;      // weight decay. It is what picks the rule over the table.
@@ -48,14 +48,14 @@ internal static class Program
         Console.WriteLine($"task: addition modulo {P} | {sums} sums | train {cut} | test {sums - cut}");
 
         // ---- the model ---------------------------------------------------
-        var model = new Transformer(P, NEmbd);
+        var model = new Transformer(P, Width);
         // The framework brings its own default initialisation: N(0,1) for an embedding,
         // a uniform range for a linear layer. This run starts every table from one
         // narrow normal instead, because a smaller start is what finds the rule.
         using (torch.no_grad())
             foreach ((string _, Parameter parameter) in model.named_parameters())
                 parameter.normal_(0, 0.08);
-        Console.WriteLine($"model: {model.parameters().Sum(p => p.numel())} params | embd {NEmbd} | one block | one head");
+        Console.WriteLine($"model: {model.parameters().Sum(p => p.numel())} params | width {Width} | one block");
 
         // ---- train, and log one row every EvalEvery steps ----------------
         var lossFn = new CrossEntropyLoss();
@@ -191,29 +191,29 @@ internal static class Program
     }
 }
 
-/// <summary>One transformer block, read by a linear head. TorchSharp supplies every
-/// layer; this class supplies only the wiring.</summary>
+/// <summary>One transformer block, then the readout. TorchSharp supplies every layer;
+/// this class supplies only the wiring.</summary>
 internal sealed class Transformer : torch.nn.Module<Tensor, Tensor>
 {
     private readonly Embedding _embed;
-    private readonly Linear _wqk;
+    private readonly Linear _wq;
     private readonly Linear _wv;
     private readonly Linear _wo;
     private readonly Linear _fc1;
     private readonly Linear _fc2;
     private readonly Linear _readout;
-    private readonly int _embd;
+    private readonly int _width;
 
-    public Transformer(int vocab, int embd) : base(nameof(Transformer))
+    public Transformer(int vocab, int width) : base(nameof(Transformer))
     {
-        _embd = embd;
-        _embed = torch.nn.Embedding(vocab, embd);
-        _wqk = torch.nn.Linear(embd, embd, hasBias: false);
-        _wv = torch.nn.Linear(embd, embd, hasBias: false);
-        _wo = torch.nn.Linear(embd, embd, hasBias: false);
-        _fc1 = torch.nn.Linear(embd, embd, hasBias: false);
-        _fc2 = torch.nn.Linear(embd, embd, hasBias: false);
-        _readout = torch.nn.Linear(embd, vocab, hasBias: false);
+        _width = width;
+        _embed = torch.nn.Embedding(vocab, width);
+        _wq = torch.nn.Linear(width, width, hasBias: false);
+        _wv = torch.nn.Linear(width, width, hasBias: false);
+        _wo = torch.nn.Linear(width, width, hasBias: false);
+        _fc1 = torch.nn.Linear(width, width, hasBias: false);
+        _fc2 = torch.nn.Linear(width, width, hasBias: false);
+        _readout = torch.nn.Linear(width, vocab, hasBias: false);
         RegisterComponents();
     }
 
@@ -223,15 +223,17 @@ internal sealed class Transformer : torch.nn.Module<Tensor, Tensor>
 
         // --- attention, one head: each token reads the other and itself -------
         Tensor h = RmsNorm(x);
-        // The score of a pair of tokens is the dot product of their two questions.
-        Tensor qk = _wqk.forward(h);
-        Tensor weights = (qk.matmul(qk.transpose(1, 2)) / Math.Sqrt(_embd)).softmax(-1);
-        x = x + _wo.forward(weights.matmul(_wv.forward(h)));
+        // The score of two tokens is the dot product of their two questions.
+        Tensor q = _wq.forward(h);
+        Tensor shares = (q.matmul(q.transpose(1, 2)) / Math.Sqrt(_width)).softmax(-1);
+        // Each token takes a weighted mix of the two vectors, and one projection
+        // turns the mix back into the width this block works in.
+        x = x + _wo.forward(shares.matmul(_wv.forward(h)));
 
         // --- MLP: one hidden layer of the same width, the non-linearity, and back
         x = x + _fc2.forward(relu(_fc1.forward(RmsNorm(x))));
 
-        // --- readout: the two positions vote, because the answer is symmetric ---
+        // --- readout: the two vectors are added, because the answer is symmetric ---
         return _readout.forward(x.sum(new long[] { 1 })); // [B, answers]
     }
 

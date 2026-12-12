@@ -42,15 +42,17 @@ public override Tensor forward(Tensor index)
 
     // --- attention, one head: each token reads the other and itself -------
     Tensor h = RmsNorm(x);
-    // The score of a pair of tokens is the dot product of their two questions.
-    Tensor qk = _wqk.forward(h);
-    Tensor weights = (qk.matmul(qk.transpose(1, 2)) / Math.Sqrt(_embd)).softmax(-1);
-    x = x + _wo.forward(weights.matmul(_wv.forward(h)));
+    // The score of two tokens is the dot product of their two questions.
+    Tensor q = _wq.forward(h);
+    Tensor shares = (q.matmul(q.transpose(1, 2)) / Math.Sqrt(_width)).softmax(-1);
+    // Each token takes a weighted mix of the two vectors, and one projection
+    // turns the mix back into the width this block works in.
+    x = x + _wo.forward(shares.matmul(_wv.forward(h)));
 
     // --- MLP: one hidden layer of the same width, the non-linearity, and back
     x = x + _fc2.forward(relu(_fc1.forward(RmsNorm(x))));
 
-    // --- readout: the two positions vote, because the answer is symmetric ---
+    // --- readout: the two vectors are added, because the answer is symmetric ---
     return _readout.forward(x.sum(new long[] { 1 })); // [B, 53]
 }
 ```
@@ -63,6 +65,10 @@ no `=` sign and no position table:
 - No position table, because addition does not care about the order. The readout adds
   the two vectors together, so the model cannot learn an answer that depends on which
   number arrived first.
+
+Two details of the code are not pieces of their own: each step adds its result back
+to the vector it started from, and each step first rescales the vector so that its
+entries stay in a workable range. Both are housekeeping, and neither has parameters.
 
 That leaves four pieces: the embedding table, one attention step, one MLP and the
 readout. The 6,888 parameters are:
