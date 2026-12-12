@@ -61,8 +61,8 @@ no `=` sign and no position table:
 - No `+` or `=`, because they never change. They would be two rows in the embedding
   table that say the same thing at every step.
 - No position table, because addition does not care about the order. The readout adds
-  the two positions together, so the model cannot learn an answer that depends on
-  which number arrived first.
+  the two vectors together, so the model cannot learn an answer that depends on which
+  number arrived first.
 
 That leaves four pieces: the embedding table, one attention step, one MLP and the
 readout. The 6,888 parameters are:
@@ -106,10 +106,10 @@ for another 6,000 steps. At the end it answers **all 2,247 unseen sums**.
 
 ![Two curves against the training step, each on its own axis. On the left axis the size of the weights rises from 6.6 to 18.0 in the first 750 steps, then falls to 11.3. On the right axis the unseen accuracy rises from 2.0% to 100%.](figures/grokking-norm.svg)
 
-The figure carries two axes, one per curve. The blue line is the size of the
-parameters on the left axis. The red line is the accuracy on the unseen sums on the
+The figure carries two axes, one per curve. The blue line is the size of the weights
+on the left axis. The red line is the accuracy on the unseen sums on the
 right axis. The size grows while the model stores a table of answers, and it falls
-as the decay pulls the numbers down and the rule takes over.
+as the decay pulls the weights down and the rule takes over.
 
 ## The control
 
@@ -159,7 +159,7 @@ Each row of `runs/grokking.csv` has six columns:
 | `train_acc` | exact match on those sums |
 | `test_loss` | cross-entropy on the answer over all 2,247 unseen sums |
 | `test_acc` | exact match on the unseen sums |
-| `param_norm` | L2 norm of all 6,888 parameters: the square root of the sum of their squares |
+| `param_norm` | L2 norm of all 6,888 weights: the square root of the sum of their squares |
 
 The repository has a `Makefile` with one target per action. `make help` lists them,
 and the two worth knowing here are:
@@ -214,9 +214,10 @@ get right:
   on the solution instead of on a dip.
 - **The readout.** Reading the answer from one of the two positions looks natural and
   leaves 8.8 points: the same seed, the same split and the same twelve thousand steps
-  end at 91.2% of the unseen sums. Adding the two positions before the readout, one
-  extra `sum`, ends at 100%. A network with no position table cannot tell `a` from `b`, and the
-  answer must not depend on the order, so the readout has to say so.
+  end at 91.2% of the unseen sums. Adding the two vectors before the readout, one
+  extra `sum`, ends at 100%. A network with no position table cannot tell `a` from `b`,
+  and the answer must not depend on the order, so the readout adds the two vectors and
+  the order is gone.
 
 The framework also brings its own random numbers, so the seed decides the initial
 weights and the split of the sums. Change the seed and you get a different run of the
